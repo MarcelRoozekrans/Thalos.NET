@@ -25,14 +25,12 @@ namespace Thalos.Mcp;
 /// provider deletes it. <see cref="DisposeAsync"/> also waits for a removal's stop that is already under way.
 /// </para>
 /// <para>
-/// <b>The whole process tree.</b> On Windows the MCP SDK starts a stdio server as <c>cmd.exe /c</c> and, when its
-/// client is disposed, waits for that wrapper alone: the server may still be terminating, or, if the wrapper exited
-/// first, still running. So every time the registry lets go of a server, stopped, found dead, restarted or failed while
-/// connecting, it also ends what is left of that server's tree and waits until those processes have closed their handles.
-/// That wait is bounded by <see cref="ServerProcessTree.TerminationWait"/>, not by
-/// <see cref="McpServerDefinition.ShutdownTimeout"/>: the shutdown timeout is the grace period before the kill, which the
-/// SDK has already spent, and a killed process's teardown can lag well past it under load; see
-/// <see cref="ServerProcessTree"/>.
+/// <b>The whole process tree.</b> Every server is started by <see cref="StdioServerTransport"/>; on Windows inside a job
+/// object that holds every process it starts. Every time the registry lets go of a server, stopped, found dead,
+/// restarted or failed while connecting, the transport's stop closes the server's input, kills what has not exited
+/// after <see cref="McpServerDefinition.ShutdownTimeout"/>, and waits until those processes have closed their handles.
+/// That last wait is bounded by <see cref="StdioServerTransport.TerminationWait"/>, not by the shutdown timeout, which
+/// is only the grace period before the kill: a killed process's teardown can lag well past it under load.
 /// </para>
 /// <para>
 /// <b>A removed run's server is never started again.</b> <c>GitWorktreeWorkspaceProvider</c> marks the workspace
@@ -97,8 +95,7 @@ namespace Thalos.Mcp;
 /// <param name="runScopedServers">
 /// The <c>.mcp.json</c> entries that declare <see cref="McpServerDefinition.RunScoped"/>, keyed by source name. Each
 /// must be a stdio server with a command, a valid <see cref="RunScopedMcpDefinition.Reload"/> and valid timeouts,
-/// including a <see cref="McpServerDefinition.ShutdownTimeout"/> that is positive and at most <see cref="int.MaxValue"/> ms,
-/// since it also bounds the wait for a closing session to report its process.
+/// including a <see cref="McpServerDefinition.ShutdownTimeout"/> that is positive and at most <see cref="int.MaxValue"/> ms.
 /// </param>
 /// <param name="workspaces">
 /// Returns the provider that finds a run's workspace after a host restart, or <see langword="null"/> when the host has no
@@ -125,7 +122,6 @@ public sealed partial class RunMcpServerRegistry(
     private readonly Dictionary<Guid, Entry[]> _runs = [];
     private readonly Dictionary<Guid, List<Lookup>> _lookups = [];
     private readonly HashSet<Task> _stops = [];
-    private readonly ConditionalWeakTable<McpClient, TrackedStdioClientTransport> _transports = [];
     private readonly Lazy<IRunWorkspaceProvider?> _workspaces = new(workspaces ?? throw new ArgumentNullException(nameof(workspaces)), LazyThreadSafetyMode.ExecutionAndPublication);
     private bool _disposed;
 
@@ -588,7 +584,7 @@ public sealed partial class RunMcpServerRegistry(
         }
 
         var stopping = entry.Stopping.Token;
-        var transport = new TrackedStdioClientTransport(new StdioClientTransport(options.Value, _loggerFactory));
+        var transport = new StdioServerTransport(options.Value, _loggerFactory, WaitForTreeExit);
         McpClient? client = null;
         var handedOut = false;
         try
@@ -599,7 +595,6 @@ public sealed partial class RunMcpServerRegistry(
             using (var connect = CancellationTokenSource.CreateLinkedTokenSource(stopping, connectTimeout.Token))
             {
                 client = await McpClient.CreateAsync(transport, clientOptions: null, _loggerFactory, connect.Token).ConfigureAwait(false);
-                _transports.AddOrUpdate(client, transport); // every later dispose of the client ends the rest of its tree
                 tools = await client.ListToolsAsync(cancellationToken: connect.Token).ConfigureAwait(false);
             }
 
@@ -637,10 +632,10 @@ public sealed partial class RunMcpServerRegistry(
     }
 
     /// <summary>
-    /// Shuts down what a failed start left: its client when it got one; otherwise the SDK has already closed the session
-    /// whose handshake failed, and only the rest of its process tree is left to end.
+    /// Shuts down what a failed start left: its client when it got one; otherwise the session whose handshake failed,
+    /// which the SDK has already disposed, so the stop is only waited for.
     /// </summary>
-    private async Task ReleaseFailedStartAsync(Entry entry, McpClient? client, TrackedStdioClientTransport transport)
+    private async Task ReleaseFailedStartAsync(Entry entry, McpClient? client, StdioServerTransport transport)
     {
         if (client is not null)
         {
@@ -648,7 +643,7 @@ public sealed partial class RunMcpServerRegistry(
         }
         else
         {
-            await EndProcessTreeAsync(entry, transport).ConfigureAwait(false);
+            await transport.StopAsync().ConfigureAwait(false);
         }
     }
 
@@ -657,7 +652,7 @@ public sealed partial class RunMcpServerRegistry(
     /// already being stopped, for example a restart reload that a removal overtook. The SDK's connect does not observe an
     /// already-cancelled token before it starts the process, so a stopping run gets no process at all.
     /// </summary>
-    private Result<StdioClientTransportOptions, AgentError> Prepare(Entry entry)
+    private Result<StdioServerLaunch, AgentError> Prepare(Entry entry)
     {
         var name = entry.Spec.Name;
         var runId = entry.Workspace.RunId;
@@ -671,7 +666,7 @@ public sealed partial class RunMcpServerRegistry(
         if (entry.Stopping.IsCancellationRequested)
         {
             LogStartSkipped(_logger, name, runId);
-            return Result<StdioClientTransportOptions, AgentError>.Failure(AgentError.ProviderError(
+            return Result<StdioServerLaunch, AgentError>.Failure(AgentError.ProviderError(
                 $"Run-scoped MCP server '{name}' for run {runId} was stopped before it was ready."));
         }
 
@@ -706,7 +701,7 @@ public sealed partial class RunMcpServerRegistry(
         return null;
     }
 
-    private static Result<StdioClientTransportOptions, AgentError> TransportOptions(ServerSpec spec, RunWorkspace workspace)
+    private static Result<StdioServerLaunch, AgentError> TransportOptions(ServerSpec spec, RunWorkspace workspace)
     {
         var runScoped = spec.Definition.RunScoped!;
         var args = new List<string>();
@@ -715,7 +710,7 @@ public sealed partial class RunMcpServerRegistry(
             var substituted = Substitute(arg, spec.Name, workspace);
             if (substituted.IsFailure)
             {
-                return Result<StdioClientTransportOptions, AgentError>.Failure(substituted.Error);
+                return Result<StdioServerLaunch, AgentError>.Failure(substituted.Error);
             }
 
             args.Add(substituted.Value);
@@ -729,7 +724,7 @@ public sealed partial class RunMcpServerRegistry(
                 var substituted = Substitute(value, spec.Name, workspace);
                 if (substituted.IsFailure)
                 {
-                    return Result<StdioClientTransportOptions, AgentError>.Failure(substituted.Error);
+                    return Result<StdioServerLaunch, AgentError>.Failure(substituted.Error);
                 }
 
                 runEnv[key] = substituted.Value;
@@ -739,20 +734,17 @@ public sealed partial class RunMcpServerRegistry(
         var cwd = Substitute(runScoped.Cwd ?? RootPlaceholderValue, spec.Name, workspace);
         if (cwd.IsFailure)
         {
-            return Result<StdioClientTransportOptions, AgentError>.Failure(cwd.Error);
+            return Result<StdioServerLaunch, AgentError>.Failure(cwd.Error);
         }
 
-        return Result<StdioClientTransportOptions, AgentError>.Success(new StdioClientTransportOptions
-        {
-            Name = spec.Name,
-            Command = spec.Definition.Command!,
-            Arguments = args,
-            InheritEnvironmentVariables = false,
-            EnvironmentVariables = StdioEnvironment.Build(
+        return Result<StdioServerLaunch, AgentError>.Success(new StdioServerLaunch(
+            $"{spec.Name} (run {workspace.RunId:D})",
+            spec.Definition.Command!,
+            args,
+            StdioEnvironment.Build(
                 new McpServerDefinition { PassEnvironment = spec.Definition.PassEnvironment }, runEnv, Environment.GetEnvironmentVariable),
-            WorkingDirectory = cwd.Value,
-            ShutdownTimeout = spec.Definition.ShutdownTimeout,
-        });
+            cwd.Value,
+            spec.Definition.ShutdownTimeout));
     }
 
     /// <summary>Replaces <c>${run.id}</c>, <c>${run.workspace.root}</c> and <c>${run.workspace.solution}</c>; leaves any other <c>${...}</c> as it is.</summary>
@@ -781,16 +773,12 @@ public sealed partial class RunMcpServerRegistry(
                 case "run.id":
                     result.Append(workspace.RunId.ToString("D", CultureInfo.InvariantCulture));
                     break;
-                case "run.workspace.root" when CmdWouldExpand(workspace.Root):
-                    return Result<string, AgentError>.Failure(Unsafe(server, workspace, "root"));
                 case "run.workspace.root":
                     result.Append(workspace.Root);
                     break;
                 case "run.workspace.solution" when workspace.SolutionPath is null:
                     return Result<string, AgentError>.Failure(AgentError.ProviderError(
                         $"Run-scoped MCP server '{server}' cannot start for run {workspace.RunId}: the run workspace has no solution."));
-                case "run.workspace.solution" when CmdWouldExpand(workspace.SolutionPath):
-                    return Result<string, AgentError>.Failure(Unsafe(server, workspace, "solution path"));
                 case "run.workspace.solution":
                     result.Append(workspace.SolutionPath);
                     break;
@@ -804,16 +792,6 @@ public sealed partial class RunMcpServerRegistry(
 
         return Result<string, AgentError>.Success(result.ToString());
     }
-
-    /// <summary>
-    /// On Windows the MCP SDK, ModelContextProtocol.Core 2.2.0 and the newest release, starts every stdio server as
-    /// <c>cmd.exe /c</c> and escapes only <c>&amp; ^ &lt; &gt; |</c>, so cmd expands a <c>%NAME%</c> inside an argument.
-    /// A substituted value containing <c>%</c> therefore fails the start rather than reach the server changed.
-    /// </summary>
-    private static bool CmdWouldExpand(string value) => OperatingSystem.IsWindows() && value.Contains('%', StringComparison.Ordinal);
-
-    private static AgentError Unsafe(string server, RunWorkspace workspace, string what) => AgentError.ProviderError(
-        $"Run-scoped MCP server '{server}' cannot start for run {workspace.RunId}: the workspace {what} contains '%', which cmd.exe would expand on Windows.");
 
     // ---------- reloading ----------
 
@@ -917,7 +895,10 @@ public sealed partial class RunMcpServerRegistry(
         entry.Stopping.Dispose();
     }
 
-    /// <summary>Disposes <paramref name="client"/>, which shuts its process down, then ends and waits for the rest of that process's tree.</summary>
+    /// <summary>
+    /// Disposes <paramref name="client"/>, which stops its server: the transport's stop returns once every process of the
+    /// server's tree has exited, or <see cref="StdioServerTransport.TerminationWait"/> has passed.
+    /// </summary>
     private async ValueTask DisposeClientAsync(Entry entry, McpClient client)
     {
         try
@@ -928,57 +909,13 @@ public sealed partial class RunMcpServerRegistry(
         {
             LogDisposeFailed(_logger, ex, entry.Spec.Name, entry.Workspace.RunId);
         }
-
-        if (_transports.TryGetValue(client, out var transport))
-        {
-            await EndProcessTreeAsync(entry, transport).ConfigureAwait(false);
-        }
     }
 
     /// <summary>
-    /// A test seam: replaces how <see cref="EndProcessTreeAsync"/> waits for one killed process's exit signal, given the
-    /// wait that is left. <see langword="null"/>, the default, waits on the process handle itself.
+    /// A test seam: replaces how a stop waits, after its kill, for the server's processes to finish exiting, given the
+    /// process and the wait left; the ids still running. <see langword="null"/>, the default, waits on the processes.
     /// </summary>
-    internal Func<WaitHandle, TimeSpan, Task<bool>>? WaitForProcessExit { get; set; }
-
-    /// <summary>
-    /// On Windows, kills what is left of the process tree that <paramref name="transport"/>'s closed session started and
-    /// waits until those processes have exited and closed their handles, for at most
-    /// <see cref="ServerProcessTree.TerminationWait"/>; see <see cref="ServerProcessTree"/>. The server's shutdown timeout
-    /// bounds only the wait for the session to report its close, which the SDK has done by the time it returns from a
-    /// dispose. Elsewhere the SDK has already waited for the server itself.
-    /// </summary>
-    private async Task EndProcessTreeAsync(Entry entry, TrackedStdioClientTransport transport)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        if (await transport.ClosedProcessAsync(entry.Spec.Definition.ShutdownTimeout).ConfigureAwait(false) is not var (wrapperPid, closedAt))
-        {
-            return;
-        }
-
-        try
-        {
-            var (found, stillRunning) = WaitForProcessExit is { } waitForExit
-                ? await ServerProcessTree.EndAsync(wrapperPid, transport.StartedAt, closedAt, ServerProcessTree.Snapshot, waitForExit).ConfigureAwait(false)
-                : await ServerProcessTree.EndAsync(wrapperPid, transport.StartedAt, closedAt).ConfigureAwait(false);
-            if (stillRunning.Count > 0)
-            {
-                LogProcessTreeNotEnded(_logger, entry.Spec.Name, entry.Workspace.RunId, string.Join(", ", stillRunning.Select(pid => pid.ToString(CultureInfo.InvariantCulture))), ServerProcessTree.TerminationWait);
-            }
-            else if (found > 0)
-            {
-                LogProcessTreeEnded(_logger, entry.Spec.Name, entry.Workspace.RunId, found);
-            }
-        }
-        catch (Win32Exception ex)
-        {
-            LogProcessTreeNotListed(_logger, ex, entry.Spec.Name, entry.Workspace.RunId);
-        }
-    }
+    internal Func<StdioServerProcess, TimeSpan, Task<IReadOnlyList<int>>>? WaitForTreeExit { get; set; }
 
     // ---------- helpers ----------
 
@@ -1235,14 +1172,8 @@ public sealed partial class RunMcpServerRegistry(
     [LoggerMessage(EventId = 318, Level = LogLevel.Debug, Message = "Run-scoped MCP server '{Server}' for run {RunId} was stopped while starting")]
     private static partial void LogStartStopped(ILogger logger, Exception exception, string server, Guid runId);
 
-    [LoggerMessage(EventId = 321, Level = LogLevel.Debug, Message = "Ended {Count} leftover processes of run-scoped MCP server '{Server}' for run {RunId}")]
-    private static partial void LogProcessTreeEnded(ILogger logger, string server, Guid runId, int count);
 
-    [LoggerMessage(EventId = 322, Level = LogLevel.Warning, Message = "Run-scoped MCP server '{Server}' for run {RunId} left processes {Pids} not exited {Timeout} after they were killed; its workspace may still be in use")]
-    private static partial void LogProcessTreeNotEnded(ILogger logger, string server, Guid runId, string pids, TimeSpan timeout);
 
-    [LoggerMessage(EventId = 323, Level = LogLevel.Warning, Message = "The processes of run-scoped MCP server '{Server}' for run {RunId} could not be listed, so any left running were not ended")]
-    private static partial void LogProcessTreeNotListed(ILogger logger, Exception exception, string server, Guid runId);
 
     [LoggerMessage(EventId = 317, Level = LogLevel.Debug, Message = "The workspace of run {RunId} is ready after the registry was disposed; no server started")]
     private static partial void LogReadyAfterDispose(ILogger logger, Guid runId);

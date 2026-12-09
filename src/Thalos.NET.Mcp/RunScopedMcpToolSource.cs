@@ -142,9 +142,8 @@ public sealed partial class RunScopedMcpToolSource(
 
     /// <summary>
     /// Calls <paramref name="tool"/> through <paramref name="client"/>, cancelling <paramref name="call"/> if the client's
-    /// session ends first. Disposing a client cancels the requests pending at that moment, then keeps the server's stdin
-    /// open for its shutdown timeout, so a request sent in between is written but never answered and would otherwise wait
-    /// out the whole call timeout.
+    /// session ends first. Disposing a client cancels the requests pending at that moment and only then stops the server,
+    /// so a request sent in between can be written but never answered, and would otherwise wait out the whole call timeout.
     /// </summary>
     private static async Task<object?> CallUntilSessionEndsAsync(McpClientTool tool, McpClient client, AIFunctionArguments arguments, CancellationTokenSource call)
     {

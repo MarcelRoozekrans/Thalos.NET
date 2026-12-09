@@ -237,28 +237,20 @@ public sealed class RunScopedMcpToolSourceTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// A call written to a server that is being stopped, and so never answered, ends with the server's session, not at
-    /// its call timeout. The call timeout runs on a fake clock that never moves, so a call that waited for it would never
-    /// end, and the hang guard, not a wall-clock bound, catches that; how long the session took to close is not asserted.
-    /// The window in which the call is written but never answered is held open by construction, not by timing: the
-    /// client's dispose waits up to <see cref="HangGuard"/> for the server to exit before it kills it, and the server
-    /// exits only once this test creates its <c>--exit-when</c> file, after the server has logged the routed call.
-    /// Red, the outcome: in RunScopedMcpToolSource.CallUntilSessionEndsAsync, await the invocation alone, without the
-    /// race against the client's completion; the call then outlives the hang guard.
-    /// Red, the window open: give the server a 1 ms shutdown timeout instead of <see cref="HangGuard"/>; the dispose
-    /// then kills it at once, and the session has closed by the time the server's log shows the routed call.
+    /// A call sent while its server is being stopped ends with the stop, not at its call timeout. The call timeout runs
+    /// on a fake clock that never moves, so a call that waited for it would never end, and the hang guard, not a
+    /// wall-clock bound, catches that. The removal begins inside the routed call, after its lease is taken and before its
+    /// request is sent; the stop closes the server's standard input, so the request is never answered.
+    /// Red, the outcome: in RunScopedMcpToolSource.InvokeAsync, drop the IOException case from the last catch; the
+    /// failed send then escapes as an exception instead of the stopped result.
     /// </summary>
     [Fact]
     public async Task A_call_sent_while_its_run_server_is_being_stopped_gets_an_error_result_instead_of_waiting_out_the_call_timeout()
     {
         var log = Path.Combine(_root, "calls.log");
-        var exit = Path.Combine(_root, "server-may-exit");
-        var runScoped = RunScoped("--call-log", log, "--exit-when", exit);
+        var runScoped = RunScoped("--call-log", log);
         runScoped.CallTimeout = TimeSpan.FromSeconds(30);
-        // Disposing the client keeps the server's stdin open until the server exits or this long has passed: the window
-        // in which a request is written but never answered, which ends only when this test creates the exit file.
-        var (slow, registry) = await RoutedToolAsync("slow", runScoped, ready: [RunId], shutdownTimeout: HangGuard, clock: new FakeTimeProvider());
-        var client = await ClientAsync(registry); // the client the routed calls below are handed
+        var (slow, registry) = await RoutedToolAsync("slow", runScoped, ready: [RunId], shutdownTimeout: TimeSpan.FromSeconds(1), clock: new FakeTimeProvider());
 
         // A probe call in flight on the same client: disposing the client cancels its pending requests, which ends the probe.
         var probe = Task.Run(async () =>
@@ -269,8 +261,7 @@ public sealed class RunScopedMcpToolSourceTests : IAsyncLifetime
         await UntilAsync(() => Array.FindAll(CallLog.Lines(log), l => string.Equals(l, "slow", StringComparison.Ordinal)).Length == 1, "the probe call to reach the run's server");
 
         // Runs inside the routed call, after its lease is taken and before its request is sent: the removal has begun,
-        // and the client has cancelled its pending requests, which ends the probe. The server's stdin stays open until
-        // it exits, which it does only once this test creates the exit file.
+        // and the client has cancelled its pending requests, which ends the probe.
         Task? removal = null;
         var hook = new RunWhenSerialized(() =>
         {
@@ -284,16 +275,12 @@ public sealed class RunScopedMcpToolSourceTests : IAsyncLifetime
             routed = InvokeAsync(slow, new AIFunctionArguments(StringComparer.Ordinal) { ["ms"] = 600000, ["hook"] = hook });
         }
 
-        await UntilAsync(() => Array.FindAll(CallLog.Lines(log), l => string.Equals(l, "slow", StringComparison.Ordinal)).Length == 2, "the routed call to reach the run's server, which never answers it");
-        var windowOpen = !client.Completion.IsCompleted; // the server has the routed call, and the session is still open
-        await File.WriteAllTextAsync(exit, ""); // the window closes only now: the server exits and its session ends
         var outcome = await routed.WaitAsync(HangGuard);
-        await removal!;
+        await removal!.WaitAsync(HangGuard);
 
         using var _scope = new AssertionScope();
         hook.Ran.Should().BeTrue("the hook began the removal inside the routed call");
         probe.IsCompleted.Should().BeTrue("the removal had cancelled the client's pending requests before the call was sent");
-        windowOpen.Should().BeTrue("the server received the routed call while its session was still open, so the call was written but never answered");
         outcome.Should().Be("error: run tool server 'roslyn' stopped during 'slow' for this run; the call did not complete.", "a server the removal stopped is reported as stopped, not as exited");
     }
 
