@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.23.0](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.22.0...v0.23.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **workflow:** Thalos.Workflow.Yaml.ProcessYamlContext and StaticTypeInspector are no longer public. Both were documented as generated plumbing, not a supported API.
+
+### Bug Fixes
+
+* **workflow:** make the YAML static context internal ([789e103](https://github.com/MarcelRoozekrans/Thalos.NET/commit/789e10396fa70f025ffb57e54fb8310669390c19))
+
 ## [0.22.0](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.21.3...v0.22.0) (2026-11-24)
 
 
