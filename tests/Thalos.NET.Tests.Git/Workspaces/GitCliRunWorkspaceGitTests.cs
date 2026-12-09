@@ -779,15 +779,6 @@ public sealed class GitCliRunWorkspaceGitTests : IDisposable
         return scriptPath;
     }
 
-    private static int GetFreePort()
-    {
-        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
-
     /// <summary>An HTTP server that answers every request with a 302 to a fixed prefix, for <see cref="A_redirecting_origin_never_gets_git_to_contact_the_redirect_target"/>.</summary>
     private sealed class RedirectingHttpServer : IDisposable
     {
@@ -798,10 +789,8 @@ public sealed class GitCliRunWorkspaceGitTests : IDisposable
 
         public RedirectingHttpServer()
         {
-            Prefix = $"http://127.0.0.1:{GetFreePort()}/";
-            _listener = new System.Net.HttpListener();
-            _listener.Prefixes.Add(Prefix);
-            _listener.Start();
+            (_listener, var port) = LoopbackHttpListener.Start();
+            Prefix = $"http://127.0.0.1:{port}/";
             _ = ServeAsync();
         }
 
@@ -862,10 +851,8 @@ public sealed class GitCliRunWorkspaceGitTests : IDisposable
 
         public RecordingHttpServer()
         {
-            Prefix = $"http://127.0.0.1:{GetFreePort()}/";
-            _listener = new System.Net.HttpListener();
-            _listener.Prefixes.Add(Prefix);
-            _listener.Start();
+            (_listener, var port) = LoopbackHttpListener.Start();
+            Prefix = $"http://127.0.0.1:{port}/";
             _ = ServeAsync();
         }
 
