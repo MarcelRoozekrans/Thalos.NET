@@ -1,4 +1,5 @@
 using Thalos.Sandbox.Docker;
+using Thalos.Tests.Git.Workspaces;
 
 namespace Thalos.Tests.Sandbox.Docker;
 
@@ -245,18 +246,13 @@ public sealed class DockerSandboxOptionsTests
     /// <summary>A local HTTP engine that answers every call as a Windows-container engine and records the paths asked.</summary>
     private sealed class WindowsEngineStub : IAsyncDisposable
     {
-        private readonly System.Net.HttpListener listener = new();
+        private readonly System.Net.HttpListener listener;
         private readonly Task serving;
         private readonly List<string> paths = [];
 
         public WindowsEngineStub()
         {
-            var probe = System.Net.Sockets.TcpListener.Create(0);
-            probe.Start();
-            var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-            listener.Start();
+            (listener, var port) = LoopbackHttpListener.Start();
             // The stub answers in microseconds, so this only bounds a hang. It is not 5 s: on a loaded Windows runner the
             // stub's and the client's continuations can wait that long for a thread-pool thread, see Thalos.NET#532.
             Options = new DockerSandboxOptions { Endpoint = new Uri($"http://127.0.0.1:{port}"), EngineTimeout = HangDeadline };
