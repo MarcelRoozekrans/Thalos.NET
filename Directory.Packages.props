@@ -19,7 +19,7 @@
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.1" />
     <PackageVersion Include="ModelContextProtocol" Version="2.2.0" />
     <!-- the sandbox host's MCP-over-HTTP routes — confined to Thalos.NET.Sandbox.Host -->
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
     <!-- our own AOT-clean Anthropic Messages and Ollama embed clients; Thalos.NET.Anthropic runs on the first -->
     <PackageVersion Include="ZeroAlloc.Rest.Anthropic" Version="3.8.2" />
     <PackageVersion Include="ZeroAlloc.Rest.Ollama" Version="3.8.2" />
@@ -41,9 +41,9 @@
     <!-- native git backend — confined to Thalos.NET.Git.LibGit2Sharp -->
     <PackageVersion Include="LibGit2Sharp" Version="0.32.0" />
     <!-- YAML process-graph definitions — confined to Thalos.NET.Workflow -->
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
     <!-- Its source generator: the static context ProcessLoader deserializes through, so no reflection -->
-    <PackageVersion Include="Vecc.YamlDotNet.Analyzers.StaticGenerator" Version="18.1.0" />
+    <PackageVersion Include="Vecc.YamlDotNet.Analyzers.StaticGenerator" Version="18.1.1" />
     <!-- Raw-SQL ORM + transactional outbox, PostgreSQL persistence — confined to Thalos.NET.Workflow.Orm -->
     <PackageVersion Include="ZeroAlloc.ORM" Version="2.16.1" />
     <PackageVersion Include="ZeroAlloc.Outbox" Version="4.7.4" />
@@ -76,7 +76,7 @@
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.extensibility.core" Version="2.9.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="Xunit.SkippableFact" Version="1.5.85" />
     <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
