@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.Versioning;
 using AwesomeAssertions.Execution;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -195,25 +194,22 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// A substituted value reaches the server exactly as it is, on every OS: no shell parses a server's arguments, so a
+    /// workspace path holding <c>%PATH%</c> is neither expanded nor refused.
+    /// Red, on Windows: start the server through <c>cmd.exe /c</c> again, which expands <c>%PATH%</c>.
+    /// </summary>
     [Fact]
-    public async Task A_percent_sign_in_a_substituted_value_fails_the_start_on_Windows_where_cmd_would_expand_it()
+    public async Task A_percent_sign_in_a_substituted_value_reaches_the_server_unchanged()
     {
         var root = Directory.CreateDirectory(Path.Combine(_root, "a%PATH%b")).FullName;
         var registry = Registry(runScoped: new() { Args = [.. ServerArgs, "--root", "${run.workspace.root}"], Cwd = _root });
         await registry.OnReadyAsync(Workspace() with { Root = root }, CancellationToken.None);
 
         var waited = await registry.WaitAllReadyAsync(RunId, McpServerFixture.StartupBudget, CancellationToken.None);
-        if (OperatingSystem.IsWindows())
-        {
-            waited.IsFailure.Should().BeTrue("the MCP SDK starts the server through cmd.exe, which would expand %PATH%");
-            waited.Error.Message.Should().Contain("contains '%'");
-        }
-        else
-        {
-            waited.IsSuccess.Should().BeTrue(waited.IsFailure ? waited.Error.Message : "no shell parses the arguments off Windows");
-            await using var lease = await LeaseAsync(registry);
-            (await CallAsync(lease.Client, "args")).Should().Contain($"--root {root}", "the value reaches the server unchanged");
-        }
+        waited.IsSuccess.Should().BeTrue(waited.IsFailure ? waited.Error.Message : "no shell parses the arguments");
+        await using var lease = await LeaseAsync(registry);
+        (await CallAsync(lease.Client, "args")).Should().Contain($"--root {root}", "the value reaches the server unchanged");
     }
 
     [Fact]
@@ -468,8 +464,8 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         var pidFile = Path.Combine(_root, "server.pid");
         var workspace = Workspace() with { Root = Directory.CreateDirectory(Path.Combine(_root, "restart-ws")).FullName };
         var definition = McpServerFixture.Definition("--host");
-        definition.ShutdownTimeout = TimeSpan.FromSeconds(3); // disposing the old server waits this long, then kills its process tree
-        definition.RunScoped = new() { Args = [.. ServerArgs, "--pid-file", pidFile], Reload = "restart" };
+        definition.ShutdownTimeout = TimeSpan.FromSeconds(3); // the old server ignores the end of its input, so its stop waits this long, then kills it
+        definition.RunScoped = new() { Args = [.. ServerArgs, "--pid-file", pidFile, "--shutdown-delay-ms", "60000"], Reload = "restart" };
         var events = new RecordingLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(events));
         var registry = new RunMcpServerRegistry(Servers(definition), () => new FakeProvider(null), loggerFactory, TimeProvider.System);
@@ -640,51 +636,43 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         running.Should().BeFalse("the removal returns only once the cancelled start's process is gone");
     }
 
+    /// <summary>
+    /// On Windows a run's server and every process it starts share one job, so a removal also ends a process the server
+    /// left running after it exited on its own, and returns only once none of them holds the workspace.
+    /// Red: create the server outside its job, by dropping <c>PROC_THREAD_ATTRIBUTE_JOB_LIST</c> in WindowsJobProcess.
+    /// </summary>
     [SkippableFact]
-    public async Task Removing_a_run_ends_its_server_process_even_when_the_cmd_wrapper_exited_first()
+    public async Task Removing_a_run_ends_a_process_its_server_started_even_after_the_server_exited()
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "Only on Windows does the MCP SDK start a stdio server under a cmd.exe wrapper.");
-        var workspace = Workspace() with { Root = Directory.CreateDirectory(Path.Combine(_root, "wrapped-ws")).FullName };
-        // Outlives the end of its stdin, so only a kill ends it: the SDK's dispose closes stdin but kills nothing once its wrapper is gone.
-        var registry = Registry(runScoped: new() { Args = [.. ServerArgs, "--shutdown-delay-ms", "60000"] });
+        Skip.IfNot(OperatingSystem.IsWindows(), "Only on Windows does a job object hold every process a server starts.");
+        var workspace = Workspace() with { Root = Directory.CreateDirectory(Path.Combine(_root, "job-ws")).FullName };
+        var childPidFile = Path.Combine(_root, "child.pid");
+        var registry = Registry(runScoped: new() { Args = [.. ServerArgs, "--spawn-child", childPidFile] });
         await registry.OnReadyAsync(workspace, CancellationToken.None);
         var pid = await PidAsync(registry);
-        await KillWrapperOnlyAsync(pid); // the SDK waits for the wrapper alone, so it finds nothing left to stop
+        var child = await PidFromFileAsync(childPidFile);
+        IsRunning(child).Should().BeTrue("the server started a child that only sleeps");
 
         await registry.OnRemovingAsync(workspace, CancellationToken.None);
-        var running = IsRunning(pid);
+        var serverRunning = IsRunning(pid);
+        var childRunning = IsRunning(child);
         var workspaceFree = TryDelete(workspace.Root);
 
         using var _scope = new AssertionScope();
-        running.Should().BeFalse("the removal ends the server process itself, not only the wrapper the SDK started it under");
+        serverRunning.Should().BeFalse("the server exits once its input ends");
+        childRunning.Should().BeFalse("the child is in the server's job, which the stop terminates");
         workspaceFree.Should().BeTrue("once the removal returns, no process has the run's workspace as its working directory");
     }
 
-    [SkippableFact]
-    public async Task Removing_a_run_while_its_server_is_starting_ends_the_server_process_even_when_the_cmd_wrapper_exited_first()
-    {
-        Skip.IfNot(OperatingSystem.IsWindows(), "Only on Windows does the MCP SDK start a stdio server under a cmd.exe wrapper.");
-        var workspace = Workspace() with { Root = Directory.CreateDirectory(Path.Combine(_root, "wrapped-ws")).FullName };
-        var pidFile = Path.Combine(_root, "server.pid");
-        var registry = Registry(runScoped: new() { Args = [.. ServerArgs, "--pid-file", pidFile, "--delay-ms", "60000"] });
-        await registry.OnReadyAsync(workspace, CancellationToken.None);
-        var pid = await PidFromFileAsync(pidFile); // silent for 60 s: its client is still connecting
-        await KillWrapperOnlyAsync(pid);
-
-        await registry.OnRemovingAsync(workspace, CancellationToken.None);
-        var running = IsRunning(pid);
-        var workspaceFree = TryDelete(workspace.Root);
-
-        using var _scope = new AssertionScope();
-        running.Should().BeFalse("the removal ends a server whose client never connected, not only the wrapper the SDK started it under");
-        workspaceFree.Should().BeTrue("once the removal returns, no process has the run's workspace as its working directory");
-    }
-
-    [SkippableFact]
-    [SupportedOSPlatform("windows")]
+    /// <summary>
+    /// The wait after the kill is its own bound, not the shutdown timeout: a killed server whose exit is only seen 2.5 s
+    /// later, past the 1 s shutdown timeout, is still waited for, and no warning is logged.
+    /// Red: bound the wait after the kill by the shutdown timeout instead of <c>StdioServerTransport.TerminationWait</c>.
+    /// Red, consulted: in StdioServerTransport's stop, always call <c>WaitForTreeExitAsync</c>, ignoring the seam.
+    /// </summary>
+    [Fact]
     public async Task A_stop_waits_past_the_shutdown_timeout_for_its_killed_server_to_finish_exiting()
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "Only on Windows does the registry end the server's process tree itself.");
         var events = new RecordingLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(events));
         var definition = McpServerFixture.Definition("--host");
@@ -693,49 +681,79 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         var registry = new RunMcpServerRegistry(Servers(definition), () => new FakeProvider(null), loggerFactory, TimeProvider.System);
         _registries.Add(registry);
 
-        // Each killed process's exit signal arrives 2.5 s after the wait for it begins: a teardown that lags past the
-        // 1 s shutdown timeout, as one can under load.
+        // The killed server's exit is seen 2.5 s after the wait for it begins: a teardown that lags past the 1 s
+        // shutdown timeout, as one can under load.
         var signalDelay = TimeSpan.FromSeconds(2.5);
         var delayedSignals = 0;
-        registry.WaitForProcessExit = async (process, wait) =>
+        registry.WaitForTreeExit = async (process, wait) =>
         {
             if (wait < signalDelay)
             {
                 await Task.Delay(wait);
-                return false;
+                return [process.Id];
             }
 
             await Task.Delay(signalDelay);
             Interlocked.Increment(ref delayedSignals);
-            return await ServerProcessTree.WaitForExitAsync(process, wait - signalDelay);
+            return await process.WaitForTreeExitAsync(wait - signalDelay);
         };
 
         await registry.OnReadyAsync(Workspace(), CancellationToken.None);
         var pid = await PidAsync(registry);
-        await KillWrapperOnlyAsync(pid); // the server outlives the SDK's dispose, so the registry's own kill ends it
         await registry.OnRemovingAsync(Workspace(), CancellationToken.None);
 
         using var _scope = new AssertionScope();
-        delayedSignals.Should().BeGreaterThan(0, "the server's process was killed and its delayed exit was waited for");
-        events.Count(ProcessTreeNotEndedEvent).Should().Be(0, "the wait for a killed process to finish exiting is not cut short by the shutdown timeout");
+        delayedSignals.Should().BeGreaterThan(0, "the server was killed and its delayed exit was waited for");
+        events.Count(ProcessesNotEndedEvent).Should().Be(0, "the wait for a killed process to finish exiting is not cut short by the shutdown timeout");
         IsRunning(pid).Should().BeFalse();
     }
 
-    private static readonly EventId ProcessTreeNotEndedEvent = new(322);
+    private static readonly EventId ProcessesNotEndedEvent = new(334);
+
+    /// <summary>
+    /// A stop that fails partway still returns, logs the failure, and leaves no process: disposing the process closes
+    /// what the failed stop left.
+    /// Red, logged: drop the <c>LogStopFailed</c> call from StdioServerTransport's stop.
+    /// Red, no process: in StdioServerTransport's stop, skip <c>process.Dispose()</c> in the finally.
+    /// </summary>
+    [Fact]
+    public async Task A_stop_that_fails_partway_returns_logs_the_failure_and_leaves_no_process()
+    {
+        var events = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(events));
+        var definition = McpServerFixture.Definition("--host");
+        definition.RunScoped = new() { Args = [.. ServerArgs, "--shutdown-delay-ms", "60000"] }; // only a kill ends it
+        var registry = new RunMcpServerRegistry(Servers(definition), () => new FakeProvider(null), loggerFactory, TimeProvider.System);
+        _registries.Add(registry);
+        registry.WaitForTreeExit = (_, _) => throw new InvalidOperationException("the wait failed");
+
+        await registry.OnReadyAsync(Workspace(), CancellationToken.None);
+        var pid = await PidAsync(registry);
+        var removal = registry.OnRemovingAsync(Workspace(), CancellationToken.None).AsTask();
+        var returned = await TaskTimeouts.WhenAnyOrDelayAsync(removal, HangGuard) == removal;
+
+        using (new AssertionScope())
+        {
+            returned.Should().BeTrue("a stop that fails still returns");
+            events.Count(StopFailedEvent).Should().Be(1, "the failure is logged, not thrown at the removal");
+        }
+
+        await UntilAsync(() => !IsRunning(pid), "the killed server to finish exiting");
+    }
+
+    private static readonly EventId StopFailedEvent = new(335);
 
     /// <summary>
     /// A stop whose killed server is never seen to finish exiting still returns, and warns naming the process. The seam
     /// answers at once that the process has not exited, so a stop that takes that answer returns; whether it does is
-    /// told apart from never returning by <see cref="HangGuard"/>, not by how long the SDK's teardown before it took.
-    /// Red, returns: in EndProcessTreeAsync, wait three minutes, past <see cref="HangGuard"/>, once a process is reported still running.
-    /// Red, consulted: in EndProcessTreeAsync, always call the real <c>ServerProcessTree.EndAsync</c>, ignoring the seam.
-    /// Red, the warning: drop the <c>LogProcessTreeNotEnded</c> call from EndProcessTreeAsync.
+    /// told apart from never returning by <see cref="HangGuard"/>.
+    /// Red, returns: in StdioServerTransport's stop, wait three minutes, past <see cref="HangGuard"/>, once a process is reported still running.
+    /// Red, consulted: in StdioServerTransport's stop, always call <c>WaitForTreeExitAsync</c>, ignoring the seam.
+    /// Red, the warning: drop the <c>LogNotEnded</c> call from StdioServerTransport's stop.
     /// </summary>
-    [SkippableFact]
-    [SupportedOSPlatform("windows")]
+    [Fact]
     public async Task A_stop_whose_killed_server_never_finishes_exiting_returns_and_warns_naming_its_process()
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "Only on Windows does the registry end the server's process tree itself.");
         var events = new RecordingLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(events));
         var definition = McpServerFixture.Definition("--host");
@@ -743,16 +761,15 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         var registry = new RunMcpServerRegistry(Servers(definition), () => new FakeProvider(null), loggerFactory, TimeProvider.System);
         _registries.Add(registry);
         var consulted = 0;
-        registry.WaitForProcessExit = (_, _) => // no killed process is ever seen to finish exiting
+        registry.WaitForTreeExit = (process, _) => // no killed process is ever seen to finish exiting
         {
             Interlocked.Increment(ref consulted);
-            return Task.FromResult(false);
+            return Task.FromResult<IReadOnlyList<int>>([process.Id]);
         };
         var workspace = Workspace() with { Root = Directory.CreateDirectory(Path.Combine(_root, "abandoned-ws")).FullName };
 
         await registry.OnReadyAsync(workspace, CancellationToken.None);
         var pid = await PidAsync(registry);
-        await KillWrapperOnlyAsync(pid); // the server outlives the SDK's dispose, so the registry's own kill and wait run
         var removal = registry.OnRemovingAsync(workspace, CancellationToken.None).AsTask();
         var returned = await TaskTimeouts.WhenAnyOrDelayAsync(removal, HangGuard) == removal;
 
@@ -760,7 +777,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         {
             returned.Should().BeTrue("a stop does not hang on a process that never finishes exiting");
             Volatile.Read(ref consulted).Should().BeGreaterThan(0, "the stop asked whether its killed process had finished exiting, and was told it never did");
-            events.Messages(ProcessTreeNotEndedEvent).Should().ContainSingle()
+            events.Messages(ProcessesNotEndedEvent).Should().ContainSingle()
                 .Which.Should().MatchRegex($@"\b{pid}\b", "the warning names the server's process, which may still hold the workspace");
         }
 
@@ -921,31 +938,6 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         {
             return false; // no process has that id any more
         }
-    }
-
-    /// <summary>
-    /// Kills the <c>cmd.exe</c> the MCP SDK started server <paramref name="pid"/> under, and only it: the server lives on,
-    /// holding the session's pipes, so the SDK sees nothing wrong until it disposes the client.
-    /// </summary>
-    private static async Task KillWrapperOnlyAsync(int pid)
-    {
-        var query = new ProcessStartInfo("powershell", $"-NoProfile -NonInteractive -Command \"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').ParentProcessId\"")
-        {
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-        };
-        int wrapperPid;
-        using (var powershell = Process.Start(query)!)
-        {
-            wrapperPid = int.Parse((await powershell.StandardOutput.ReadToEndAsync()).Trim(), CultureInfo.InvariantCulture);
-            await powershell.WaitForExitAsync();
-        }
-
-        using var wrapper = Process.GetProcessById(wrapperPid);
-        wrapper.ProcessName.Should().Be("cmd", "the SDK starts a stdio server as cmd.exe /c on Windows");
-        wrapper.Kill(entireProcessTree: false);
-        await wrapper.WaitForExitAsync().WaitAsync(HangGuard);
-        IsRunning(pid).Should().BeTrue("only the wrapper was killed");
     }
 
     private static bool TryDelete(string directory)

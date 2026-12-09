@@ -615,10 +615,10 @@ pwsh scripts/pack-local.ps1          # → C:\Projects\Prive\.nuget-local\Thalos
 ```
 
 > This `0.3.0-local.<timestamp>` is not a typo left over from an old release — it is what the script actually
-> produces today, on 0.5.1. `pack-local.ps1` runs `dotnet pack` with only `-p:VersionSuffix`, never invoking
-> GitVersion the way CI does (`ci.yml` computes `-p:Version` from `dotnet dotnet-gitversion`); with no `Version`
+> produces today, on 0.5.1. `pack-local.ps1` runs `dotnet pack` with only `-p:VersionSuffix`, never setting
+> `Version` the way CI does (`ci.yml` computes `-p:Version` from the release-please manifest version plus a `-ci.N` suffix); with no `Version`
 > override, MSBuild falls back to `Directory.Build.props`'s `<VersionPrefix>0.3.0</VersionPrefix>` — itself unchanged
-> since three releases ago and never read by the real release pipeline. None of this affects a real release (GitVersion always wins there), but a locally-packed
+> since three releases ago and never read by the real release pipeline. None of this affects a real release (the manifest version always wins there), but a locally-packed
 > feed genuinely carries `0.3.0-local.*` version numbers today; this is a documentation task, so the fix belongs in
 > a follow-up, not here.
 
@@ -683,8 +683,8 @@ dotnet test               # unit, memory, MCP (launches tests/Thalos.NET.Tests.M
 
 Same setup as [Rag.NET](https://github.com/MarcelRoozekrans/Rag.NET); the runbook is [docs/release.md](docs/release.md).
 
-- Versions come from git history via [GitVersion](GitVersion.yml) (`dotnet tool restore && dotnet dotnet-gitversion`);
-  nothing is hand-edited. Stable versions only — no prereleases are published.
+- Versions come from the release-please manifest (`.release-please-manifest.json`); CI builds as that version plus a
+  `-ci.N` suffix. Nothing is hand-edited. Stable versions only — no prereleases are published.
 - Releases are cut by [release-please](.github/workflows/release-please.yml) from conventional commits (enforced on
   PRs by commitlint): every push to `main` keeps a release PR open; merging it cuts the `vX.Y.Z` tag and the GitHub release.
 - CI (`.github/workflows/ci.yml`) builds and tests on Ubuntu and Windows on every push/PR, packs and validates all
