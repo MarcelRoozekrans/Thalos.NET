@@ -184,8 +184,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-          # GitVersion derives the version from history and refuses a shallow clone.
-          fetch-depth: 0
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -201,29 +199,32 @@ jobs:
           key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Packages.props') }}
           restore-keys: ${{ runner.os }}-nuget-
 
-      # The version every package packs with, derived from history by GitVersion (GitVersion.yml; the
-      # tool is pinned in .config/dotnet-tools.json). Main derives plain stable numbers (no
-      # prereleases, by decision); the packages built here are a rehearsal and are never pushed
-      # anywhere but the local feed below. The regex guard is load-bearing: `-p:Version=` with an
-      # empty value would silently pack the csproj default.
+      # The version every package packs with: the release-please manifest version plus a CI
+      # prerelease suffix, so a CI build is always a valid SemVer prerelease and never claims a
+      # release number. The packages built here are a rehearsal and are never pushed anywhere but
+      # the local feed below. The regex guard is load-bearing: `-p:Version=` with an empty value
+      # would silently pack the csproj default.
       - name: Derive the package version
+        id: ver
         shell: bash
         run: |
-          dotnet tool restore
-          version=$(dotnet dotnet-gitversion /output json | jq -r '.SemVer')
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-            echo "::error::GitVersion produced '$version', which is not a version — failing instead of packing a default."
+          base=$(jq -r '."."' .release-please-manifest.json)
+          version="${base}-ci.${GITHUB_RUN_NUMBER}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-ci\.[0-9]+$ ]]; then
+            echo "::error::The manifest gave '$version', which is not a version — failing instead of packing a default."
             exit 1
           fi
-          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "packing as $version"
 
       - name: Pack
-        run: dotnet pack Thalos.NET.slnx -c Release -o artifacts/packages -p:Version="$PACKAGE_VERSION"
+        run: dotnet pack Thalos.NET.slnx -c Release -o artifacts/packages -p:Version="${{ steps.ver.outputs.version }}"
 
       # dotnet pack enforces none of its metadata; validate the artefacts instead of trusting them.
       - name: Validate the produced packages
         shell: bash
+        env:
+          PACKAGE_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
           cd artifacts/packages
@@ -284,7 +285,7 @@ jobs:
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
-          name: packages-${{ env.PACKAGE_VERSION }}
+          name: packages-${{ steps.ver.outputs.version }}
           path: artifacts/packages
 
   # THE GATE: a manual workflow_dispatch on main or on a release tag with publish_to_nuget=true, plus
@@ -321,41 +322,28 @@ jobs:
             10.0.x
             11.0.x
 
-      # Character-identical to pack-validate's derive + pack steps: the version published must be
-      # produced by commands that have run green on every push. On the release commit (tagged
-      # vX.Y.Z by release-please) GitVersion returns the tag's stable version.
-      - name: Derive the package version
+      # The version published is the release-please manifest version, which the release commit
+      # carries, with no suffix. Only the commit release-please tagged vX.Y.Z may be published, so
+      # the gate below checks the manifest version and the tag on HEAD. Both checks are stated even
+      # though the tag check implies the first, so a failure reads as the rule that was broken.
+      - name: Read the release version and refuse anything that is not the tagged release commit
+        id: ver
         shell: bash
         run: |
-          dotnet tool restore
-          version=$(dotnet dotnet-gitversion /output json | jq -r '.SemVer')
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-            echo "::error::GitVersion produced '$version', which is not a version — failing instead of packing a default."
+          version=$(jq -r '."."' .release-please-manifest.json)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The manifest version '$version' is not a stable X.Y.Z. This project publishes stable versions only (docs/release.md)."
             exit 1
           fi
-          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "packing as $version"
-
-      # No prereleases, and no unreleased commits under a stable-looking number: nuget.org only ever
-      # receives the commit release-please tagged. Main derives plain X.Y.Z for every commit (see
-      # GitVersion.yml), so the version alone cannot tell a release from the commit after it — the
-      # tag can. Both checks are stated even though the tag check implies the first, so a failure
-      # reads as the rule that was broken.
-      - name: Refuse anything that is not the tagged release commit
-        shell: bash
-        run: |
-          if [[ "$PACKAGE_VERSION" == *-* ]]; then
-            echo "::error::'$PACKAGE_VERSION' is a prerelease. This project publishes stable versions only (docs/release.md)."
+          if ! git tag --points-at HEAD | grep -qx "v$version"; then
+            echo "::error::HEAD is not tagged v$version. Only the release commit release-please tagged may be published — cut the release first (docs/release.md)."
             exit 1
           fi
-          if ! git tag --points-at HEAD | grep -qx "v$PACKAGE_VERSION"; then
-            echo "::error::HEAD is not tagged v$PACKAGE_VERSION. Only the release commit release-please tagged may be published — cut the release first (docs/release.md)."
-            exit 1
-          fi
-          echo "publishing release v$PACKAGE_VERSION"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publishing release v$version"
 
       - name: Pack
-        run: dotnet pack Thalos.NET.slnx -c Release -o artifacts/packages -p:Version="$PACKAGE_VERSION"
+        run: dotnet pack Thalos.NET.slnx -c Release -o artifacts/packages -p:Version="${{ steps.ver.outputs.version }}"
 
       - name: Mint a short-lived nuget.org key
         uses: NuGet/login@v1
@@ -380,11 +368,11 @@ jobs:
             --api-key "$NUGET_API_KEY" \
             --skip-duplicate
 
-      # A CycloneDX SBOM of the solution, attached to the GitHub release. The tag is v$PACKAGE_VERSION, the one the gate
+      # A CycloneDX SBOM of the solution, attached to the GitHub release. The tag is v<manifest version>, the one the gate
       # above proved HEAD carries: on the release-please path github.ref_name is main, not the tag. release-please
       # created the release before this run started.
       - name: Attach the SBOM to the GitHub release
         uses: MarcelRoozekrans/ci-baseline/actions/sbom@v1
         with:
           solution: Thalos.NET.slnx
-          tag: v${{ env.PACKAGE_VERSION }}
+          tag: v${{ steps.ver.outputs.version }}

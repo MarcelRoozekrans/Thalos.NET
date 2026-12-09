@@ -1,10 +1,11 @@
 name: Release Please
 
-# The release half of the versioning design (the derivation half is GitVersion — see GitVersion.yml):
+# The versioning design: release-please owns the version. CI builds as the manifest version plus a
+# -ci.N suffix; the publish job takes the manifest version and the tag.
 # release-please reads the conventional commits since the last release, opens a pull request
 # proposing the version they imply, and — when that PR is merged and this workflow is dispatched
 # again — creates the GitHub release and the vX.Y.Z tag. That tag is the publish gate: on the tagged
-# commit GitVersion returns the tag's version, and the publish-nuget job in ci.yml refuses any
+# commit the manifest holds the tag's version, and the publish-nuget job in ci.yml refuses any
 # commit that is not tagged v<version> — there are no prereleases, so the tag is the only thing that
 # marks a commit as released. The maintainer merges the release PR, like every PR here — this
 # workflow only proposes.
@@ -52,7 +53,7 @@ jobs:
           permission-issues: write
 
       # release-type simple: the release PR maintains CHANGELOG.md and a version.txt; nothing in the
-      # build consumes either — GitVersion derives the build's version from the tag this creates.
+      # build consumes either — the build's version comes from .release-please-manifest.json.
       # The version rules live in release-please-config.json: bump-minor-pre-major keeps a breaking
       # change on 0.x at a minor bump instead of jumping to 1.0.0, so pre-1.0 a feat: takes the minor
       # and a fix: the patch. .release-please-manifest.json records the last released version.
