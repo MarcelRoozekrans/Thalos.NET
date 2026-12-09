@@ -132,16 +132,12 @@ public sealed partial class McpToolSource : IToolSource, IAsyncDisposable, IDisp
 
     private IClientTransport CreateTransport() => _type switch
     {
-        "stdio" => new StdioClientTransport(new StdioClientTransportOptions
-        {
-            Name = Name,
-            Command = _definition.Command!,
-            Arguments = _definition.Args?.ToList(),
-            InheritEnvironmentVariables = false,
-            EnvironmentVariables = StdioEnvironment.Build(_definition, overrides: null, Environment.GetEnvironmentVariable),
-            WorkingDirectory = _definition.Cwd,
-            ShutdownTimeout = _definition.ShutdownTimeout,
-        }, _loggerFactory),
+        "stdio" => new StdioServerTransport(
+            new StdioServerLaunch(
+                Name, _definition.Command!, _definition.Args ?? [],
+                StdioEnvironment.Build(_definition, overrides: null, Environment.GetEnvironmentVariable),
+                _definition.Cwd, _definition.ShutdownTimeout),
+            _loggerFactory),
         _ => new HttpClientTransport(new HttpClientTransportOptions
         {
             Name = Name,
@@ -166,7 +162,8 @@ public sealed partial class McpToolSource : IToolSource, IAsyncDisposable, IDisp
     }
 
     /// <summary>
-    /// Disposes the MCP client (and, for stdio, shuts the server process down — waiting up to <see cref="McpServerDefinition.ShutdownTimeout"/>).
+    /// Disposes the MCP client and, for stdio, stops the server: closes its standard input, kills it if it has not exited
+    /// within <see cref="McpServerDefinition.ShutdownTimeout"/>, and waits until its processes have exited.
     /// Aborts an in-flight <see cref="GetToolsAsync"/> connection attempt (it returns <see cref="AgentErrorCode.ProviderError"/>) and waits
     /// for it to finish first; later calls throw <see cref="ObjectDisposedException"/>.
     /// </summary>
@@ -211,7 +208,7 @@ public sealed partial class McpToolSource : IToolSource, IAsyncDisposable, IDisp
 
     /// <summary>
     /// Synchronous <see cref="DisposeAsync"/> for hosts that tear the container down with a plain <c>ServiceProvider.Dispose()</c>
-    /// (which does not await <see cref="IAsyncDisposable"/>s). Blocks for up to <see cref="McpServerDefinition.ShutdownTimeout"/> per stdio server.
+    /// (which does not await <see cref="IAsyncDisposable"/>s). Blocks until each stdio server has stopped, which a server that ignores the end of its input makes take <see cref="McpServerDefinition.ShutdownTimeout"/>.
     /// </summary>
     public void Dispose() =>
         // Blocking on the async path is deliberate here: the alternative (not implementing IDisposable) leaks the stdio process

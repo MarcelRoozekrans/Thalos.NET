@@ -637,6 +637,22 @@ such as `GITHUB_TOKEN` or `ANTHROPIC_API_KEY` reaches a server only if the entry
 A run-scoped copy uses the host entry's `passEnvironment`. A server that relied on an inherited variable, such as
 `DOTNET_ROOT` for `dnx`, must now list it.
 
+**Starting and stopping stdio MCP servers.** Thalos starts every stdio server itself, without a shell, on every OS.
+`args` reach the server unchanged: nothing expands `%NAME%` or splits an argument. On Windows the `command` is found
+through the server's own `PATH` and `PATHEXT` (never the working directory first). An `.exe` or `.com` starts
+directly. A `.cmd` or `.bat`, such as `npx`, runs through `cmd.exe` with its arguments quoted, and an argument
+for one that contains `%`, `"` or a line break fails the start, because `cmd.exe` would change it. Every
+process a Windows server starts runs in the server's job object, and closing the host kills the whole job.
+
+A stop closes the server's standard input, waits up to `shutdownTimeout` for the server to exit, then kills it and,
+on Windows, every process in its job. It returns once those processes have exited and closed their handles, so the
+server's working directory is free; a process that is still exiting 30 s after the kill is logged and left behind.
+Off Windows the kill ends the server's process tree, but a process the server left running after it exited on its
+own is not ended.
+
+Changed in 0.24.0: Windows servers no longer run under `cmd.exe /c`, so `%NAME%` in `args` is no longer expanded, a
+`cmd` built-in is no longer a valid `command`, and a workspace path containing `%` no longer fails a run's server start.
+
 **Run-scoped MCP servers.** An `.mcp.json` stdio entry with a `runScoped` object gets one private copy of the
 server per run, started against that run's workspace. The host entry keeps serving callers with no run claim, and
 its `command`, `timeout` and `shutdownTimeout` are reused for the run's copies:

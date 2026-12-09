@@ -5,6 +5,12 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using Thalos.Tests.McpServer;
 
+// `--sleep-forever`: do nothing until killed; the child that `--spawn-child` starts.
+if (args.Contains("--sleep-forever", StringComparer.Ordinal))
+{
+    await Task.Delay(Timeout.Infinite);
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 builder.Logging.ClearProviders(); // stdout is the protocol channel; never log to it
 var mcp = builder.Services.AddMcpServer().WithStdioServerTransport().WithToolsFromAssembly();
@@ -29,6 +35,31 @@ if (builder.Configuration["list-hold"] is { Length: > 0 } listHold)
 if (builder.Configuration["pid-file"] is { Length: > 0 } pidFile)
 {
     await File.WriteAllTextAsync(pidFile, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+}
+
+// `--spawn-child PATH`: start copies of this program that only sleep, `--children N` of them (default 1), each with
+// its own pipes and this process's working directory, and write their process ids to PATH, one per line: processes the
+// server leaves behind, which only a stop of the whole tree ends.
+if (builder.Configuration["spawn-child"] is { Length: > 0 } childPidFile)
+{
+    var count = int.TryParse(builder.Configuration["children"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : 1;
+    var pids = new List<string>();
+    for (var i = 0; i < count; i++)
+    {
+        var child = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        child.ArgumentList.Add(typeof(EchoTools).Assembly.Location);
+        child.ArgumentList.Add("--sleep-forever");
+        using var started = System.Diagnostics.Process.Start(child)!;
+        pids.Add(started.Id.ToString(CultureInfo.InvariantCulture));
+    }
+
+    await File.WriteAllLinesAsync(childPidFile, pids);
 }
 
 // `--dump-env PATH`: write this process's whole environment to PATH as NAME=value lines and exit, without speaking MCP,
