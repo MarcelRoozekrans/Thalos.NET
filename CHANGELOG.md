@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.24.0](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.23.0...v0.24.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **mcp:** on Windows a stdio MCP server no longer runs under cmd.exe /c. Its command is found through the server's own PATH and PATHEXT, never the working directory first. An .exe or .com starts directly, and %NAME% in args is no longer expanded. A .cmd or .bat such as npx runs through cmd.exe, and an argument for it that contains a percent sign, a double quote or a line break fails the start. A cmd built-in is no longer a valid command. A run workspace path containing a percent sign no longer fails a run-scoped server's start.
+
+### Bug Fixes
+
+* **mcp:** start stdio MCP servers in a Windows job object, without cmd.exe ([#610](https://github.com/MarcelRoozekrans/Thalos.NET/issues/610)) ([c52d18b](https://github.com/MarcelRoozekrans/Thalos.NET/commit/c52d18bf2213e70b8163077bf407357f9077c2af))
+
 ## [0.23.0](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.22.0...v0.23.0) (2026-12-09)
 
 
