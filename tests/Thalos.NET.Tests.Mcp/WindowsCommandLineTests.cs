@@ -123,6 +123,17 @@ public sealed class WindowsCommandLineTests
         act.Should().Throw<ArgumentException>().WithMessage("*batch file*");
     }
 
+    /// <summary>Red: drop the refusal of <c>%</c> in the batch file's own path in BatchCommandLine.</summary>
+    [Fact]
+    public void A_batch_file_whose_path_cmd_would_change_is_refused()
+    {
+        var shim = Path.Combine(Root, "100%", "npx.cmd");
+
+        var act = () => WindowsCommandLine.Build(shim, [], Work, Env(), System32, Files(shim).Contains);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*batch file path*");
+    }
+
     /// <summary>Red: start any resolved file, whatever its extension.</summary>
     [Fact]
     public void A_file_that_is_neither_executable_nor_batch_is_refused()

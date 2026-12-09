@@ -711,6 +711,39 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
     private static readonly EventId ProcessesNotEndedEvent = new(334);
 
     /// <summary>
+    /// A stop that fails partway still returns, logs the failure, and leaves no process: disposing the process closes
+    /// what the failed stop left.
+    /// Red, logged: drop the <c>LogStopFailed</c> call from StdioServerTransport's stop.
+    /// Red, no process: in StdioServerTransport's stop, skip <c>process.Dispose()</c> in the finally.
+    /// </summary>
+    [Fact]
+    public async Task A_stop_that_fails_partway_returns_logs_the_failure_and_leaves_no_process()
+    {
+        var events = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(events));
+        var definition = McpServerFixture.Definition("--host");
+        definition.RunScoped = new() { Args = [.. ServerArgs, "--shutdown-delay-ms", "60000"] }; // only a kill ends it
+        var registry = new RunMcpServerRegistry(Servers(definition), () => new FakeProvider(null), loggerFactory, TimeProvider.System);
+        _registries.Add(registry);
+        registry.WaitForTreeExit = (_, _) => throw new InvalidOperationException("the wait failed");
+
+        await registry.OnReadyAsync(Workspace(), CancellationToken.None);
+        var pid = await PidAsync(registry);
+        var removal = registry.OnRemovingAsync(Workspace(), CancellationToken.None).AsTask();
+        var returned = await TaskTimeouts.WhenAnyOrDelayAsync(removal, HangGuard) == removal;
+
+        using (new AssertionScope())
+        {
+            returned.Should().BeTrue("a stop that fails still returns");
+            events.Count(StopFailedEvent).Should().Be(1, "the failure is logged, not thrown at the removal");
+        }
+
+        await UntilAsync(() => !IsRunning(pid), "the killed server to finish exiting");
+    }
+
+    private static readonly EventId StopFailedEvent = new(335);
+
+    /// <summary>
     /// A stop whose killed server is never seen to finish exiting still returns, and warns naming the process. The seam
     /// answers at once that the process has not exited, so a stop that takes that answer returns; whether it does is
     /// told apart from never returning by <see cref="HangGuard"/>.

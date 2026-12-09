@@ -154,10 +154,7 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
     public override void Kill()
     {
         OpenMembers();
-        if (!TerminateJobObject(_job, 1))
-        {
-            throw new Win32Exception(Marshal.GetLastPInvokeError());
-        }
+        ThrowIfFailed(TerminateJobObject(_job, 1));
     }
 
     /// <inheritdoc />
@@ -256,11 +253,7 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
     private unsafe uint ActiveProcesses()
     {
         BasicAccountingInformation info;
-        if (!QueryInformationJobObject(_job, JobObjectBasicAccountingInformation, &info, (uint)sizeof(BasicAccountingInformation), null))
-        {
-            throw new Win32Exception(Marshal.GetLastPInvokeError());
-        }
-
+        ThrowIfFailed(QueryInformationJobObject(_job, JobObjectBasicAccountingInformation, &info, (uint)sizeof(BasicAccountingInformation), null));
         return info.ActiveProcesses;
     }
 
@@ -322,43 +315,37 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
     private static unsafe SafeJobHandle CreateJob()
     {
         var job = CreateJobObjectW(0, null);
-        if (job.IsInvalid)
+        try
         {
-            var error = Marshal.GetLastPInvokeError();
-            job.Dispose();
-            throw new Win32Exception(error);
+            ThrowIfFailed(!job.IsInvalid);
+            var limits = default(ExtendedLimitInformation);
+            limits.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
+            ThrowIfFailed(SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, (uint)sizeof(ExtendedLimitInformation)));
+            return job;
         }
-
-        var limits = default(ExtendedLimitInformation);
-        limits.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
-        if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, (uint)sizeof(ExtendedLimitInformation)))
+        catch
         {
-            var error = Marshal.GetLastPInvokeError();
             job.Dispose();
-            throw new Win32Exception(error);
+            throw;
         }
-
-        return job;
     }
 
     /// <summary>An anonymous pipe whose child end is inheritable and whose parent end is not.</summary>
     private static (SafeFileHandle Read, SafeFileHandle Write) Pipe(bool parentWrites)
     {
         var attributes = new SecurityAttributes { Length = (uint)Marshal.SizeOf<SecurityAttributes>(), InheritHandle = 1 };
-        if (!CreatePipe(out var read, out var write, ref attributes, 0))
+        ThrowIfFailed(CreatePipe(out var read, out var write, ref attributes, 0));
+        try
         {
-            throw new Win32Exception(Marshal.GetLastPInvokeError());
+            ThrowIfFailed(SetHandleInformation(parentWrites ? write : read, HandleFlagInherit, 0));
+            return (read, write);
         }
-
-        if (!SetHandleInformation(parentWrites ? write : read, HandleFlagInherit, 0))
+        catch
         {
-            var error = Marshal.GetLastPInvokeError();
             read.Dispose();
             write.Dispose();
-            throw new Win32Exception(error);
+            throw;
         }
-
-        return (read, write);
     }
 
     private static unsafe (SafeWaitHandle Process, int Id) CreateProcess(
@@ -398,18 +385,11 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
         var attributeList = Marshal.AllocHGlobal(size);
         try
         {
-            if (!InitializeProcThreadAttributeList(attributeList, 2, 0, ref size))
-            {
-                throw new Win32Exception(Marshal.GetLastPInvokeError());
-            }
-
+            ThrowIfFailed(InitializeProcThreadAttributeList(attributeList, 2, 0, ref size));
             try
             {
-                if (!UpdateProcThreadAttribute(attributeList, 0, ProcThreadAttributeHandleList, inherited, 3 * sizeof(nint), 0, 0)
-                    || !UpdateProcThreadAttribute(attributeList, 0, ProcThreadAttributeJobList, jobs, sizeof(nint), 0, 0))
-                {
-                    throw new Win32Exception(Marshal.GetLastPInvokeError());
-                }
+                ThrowIfFailed(UpdateProcThreadAttribute(attributeList, 0, ProcThreadAttributeHandleList, inherited, 3 * sizeof(nint), 0, 0));
+                ThrowIfFailed(UpdateProcThreadAttribute(attributeList, 0, ProcThreadAttributeJobList, jobs, sizeof(nint), 0, 0));
 
                 var startup = default(StartupInfoEx);
                 startup.StartupInfo.Size = (uint)sizeof(StartupInfoEx);
@@ -425,14 +405,10 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
                 fixed (char* environment = environmentBlock)
                 fixed (char* directory = workingDirectory)
                 {
-                    if (!CreateProcessW(
-                            applicationName, lineBuffer, 0, 0, inheritHandles: 1,
-                            ExtendedStartupInfoPresent | CreateUnicodeEnvironment | CreateNoWindow,
-                            environment, directory, &startup, out var info))
-                    {
-                        var error = Marshal.GetLastPInvokeError();
-                        throw new Win32Exception(error, $"Could not start '{application}' (error {error}).");
-                    }
+                    ThrowIfFailed(CreateProcessW(
+                        applicationName, lineBuffer, 0, 0, inheritHandles: 1,
+                        ExtendedStartupInfoPresent | CreateUnicodeEnvironment | CreateNoWindow,
+                        environment, directory, &startup, out var info));
 
                     CloseHandle(info.Thread);
                     return (new SafeWaitHandle(info.Process, ownsHandle: true), (int)info.ProcessId);
@@ -446,6 +422,16 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
         finally
         {
             Marshal.FreeHGlobal(attributeList);
+        }
+    }
+
+    /// <summary>Throws the last Win32 error when <paramref name="succeeded"/> is false: every call above reports failure that way.</summary>
+    /// <exception cref="Win32Exception">The call failed.</exception>
+    private static void ThrowIfFailed(bool succeeded)
+    {
+        if (!succeeded)
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
     }
 
