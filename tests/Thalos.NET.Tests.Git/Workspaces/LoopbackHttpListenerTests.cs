@@ -20,7 +20,9 @@ public sealed class LoopbackHttpListenerTests
         var (listener, port) = LoopbackHttpListener.Start(() => ++picks == 1 ? taken : FreePort());
         using (listener)
         {
-            picks.Should().Be(2);
+            // The free port is probed and released too, so it can be taken in turn: more than two picks is a retry
+            // that worked as well.
+            picks.Should().BeInRange(2, LoopbackHttpListener.MaxAttempts);
             port.Should().NotBe(taken);
             listener.IsListening.Should().BeTrue();
             listener.Prefixes.Should().Equal($"http://127.0.0.1:{port}/");
