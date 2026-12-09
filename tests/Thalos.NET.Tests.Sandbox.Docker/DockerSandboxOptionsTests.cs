@@ -5,6 +5,12 @@ namespace Thalos.Tests.Sandbox.Docker;
 /// <summary>No engine needed: config rendering and option validation.</summary>
 public sealed class DockerSandboxOptionsTests
 {
+    /// <summary>The engine timeout of the Windows-engine stub: long enough that only a hang reaches it.</summary>
+    private static readonly TimeSpan HangDeadline = TimeSpan.FromSeconds(30);
+
+    /// <summary>Bounds a whole call to the stub, which may make more than one engine call, each under <see cref="HangDeadline"/>.</summary>
+    private static readonly TimeSpan OuterGuard = TimeSpan.FromMinutes(2);
+
     private const char NewLine = (char)10;
     private const char CarriageReturn = (char)13;
     private static readonly string[] Subnet = ["172.19.0.0/16"];
@@ -211,7 +217,7 @@ public sealed class DockerSandboxOptionsTests
         using var docker = new global::Docker.DotNet.DockerClientBuilder().WithEndpoint(engine.Options.Endpoint!).WithTimeout(engine.Options.EngineTimeout).Build();
         using var infrastructure = new DockerSandboxInfrastructure(docker, engine.Options, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
 
-        var result = await infrastructure.EnsureAsync(CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+        var result = await infrastructure.EnsureAsync(CancellationToken.None).AsTask().WaitAsync(OuterGuard);
 
         result.IsFailure.Should().BeTrue();
         result.Error.Message.Should().Be("run sandboxes need a Linux container engine; this engine runs windows containers");
@@ -228,8 +234,8 @@ public sealed class DockerSandboxOptionsTests
         await using var engine = new WindowsEngineStub();
         await using var runtime = new DockerSandboxRuntime(engine.Options, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<DockerSandboxRuntime>.Instance);
 
-        var listed = await runtime.ListAsync(CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(30));
-        var got = await runtime.GetAsync(new string('a', 32), CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+        var listed = await runtime.ListAsync(CancellationToken.None).AsTask().WaitAsync(OuterGuard);
+        var got = await runtime.GetAsync(new string('a', 32), CancellationToken.None).AsTask().WaitAsync(OuterGuard);
 
         listed.Should().BeEmpty();
         got.Should().BeNull();
@@ -251,7 +257,9 @@ public sealed class DockerSandboxOptionsTests
             probe.Stop();
             listener.Prefixes.Add($"http://127.0.0.1:{port}/");
             listener.Start();
-            Options = new DockerSandboxOptions { Endpoint = new Uri($"http://127.0.0.1:{port}"), EngineTimeout = TimeSpan.FromSeconds(5) };
+            // The stub answers in microseconds, so this only bounds a hang. It is not 5 s: on a loaded Windows runner the
+            // stub's and the client's continuations can wait that long for a thread-pool thread, see Thalos.NET#532.
+            Options = new DockerSandboxOptions { Endpoint = new Uri($"http://127.0.0.1:{port}"), EngineTimeout = HangDeadline };
             serving = Task.Run(ServeAsync);
         }
 
