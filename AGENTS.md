@@ -42,19 +42,18 @@ The ubuntu leg also runs the `Coverage gate` step (`MarcelRoozekrans/ci-baseline
 `TestResults/**/coverage.cobertura.xml`), which fails below a line-coverage floor and when `codecov.yml` would let
 coverage drop. The commands above do not reproduce that gate. `codecov-upload` then uploads both legs' reports.
 
-CI job `pack-validate` (ubuntu-latest; needs `fetch-depth: 0` for GitVersion):
+CI job `pack-validate` (ubuntu-latest):
 
 ```bash
-dotnet tool restore
-PACKAGE_VERSION=$(dotnet dotnet-gitversion /output json | jq -r '.SemVer')
-[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "not a version: '$PACKAGE_VERSION'"; exit 1; }
+PACKAGE_VERSION="$(jq -r '."."' .release-please-manifest.json)-ci.$GITHUB_RUN_NUMBER"
+[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-ci\.[0-9]+$ ]] || { echo "not a version: '$PACKAGE_VERSION'"; exit 1; }
 dotnet pack Thalos.NET.slnx -c Release -o artifacts/packages -p:Version="$PACKAGE_VERSION"
 ```
 
 The job then checks each package in `artifacts/packages` with an inline shell script (files per target framework,
 nuspec version, MIT licence, repository metadata, 19 packages) and rehearses `dotnet nuget push` against a local
 directory feed. That script is not reproducible from a command; read the `Validate the produced packages` step.
-`publish-nuget` repeats the derive and pack steps and refuses any commit that is not tagged `v$PACKAGE_VERSION`.
+`publish-nuget` packs the manifest version without a suffix and refuses any commit that is not tagged `v<manifest version>`.
 
 Inner loop, not run by a CI job (these passed in this repo):
 
@@ -74,7 +73,7 @@ dotnet test tests/Thalos.NET.Tests.Memory.RagNet -c Release -f net10.0 --filter 
   `AnalysisLevel latest-recommended`. `CS1591` and `MA0048` are suppressed repo-wide on purpose (comment in
   `Directory.Build.props`). Lock gates are `System.Threading.Lock`, not `object`.
 - Package versions are central (`Directory.Packages.props`). `<VersionPrefix>` in `Directory.Build.props` is only the
-  fallback for a local build; releases take the version from GitVersion and release-please.
+  fallback for a local build; releases take the version from release-please (`.release-please-manifest.json`).
 - Single-target projects set `<TargetFrameworks />` or `<TargetFrameworks>net11.0</TargetFrameworks>`. Every library
   targets `net10.0` and `net11.0` from `Directory.Build.props`; do not add a framework in a project file.
 - `DaedalusIndependenceTests` fails if any project, props or C# file references Daedalus. Keep this repo

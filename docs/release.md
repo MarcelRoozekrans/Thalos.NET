@@ -4,12 +4,10 @@ Same design as [Rag.NET](https://github.com/MarcelRoozekrans/Rag.NET) and AdoNet
 
 - **No prereleases.** nuget.org only ever receives stable `X.Y.Z` versions, and only from the commit
   release-please tagged `vX.Y.Z`. `publish-nuget` refuses everything else.
-- **GitVersion** (`GitVersion.yml`, dotnet local tool pinned in `.config/dotnet-tools.json`) derives every
-  build's version from git history. `main` carries no label, so it derives plain stable numbers (`0.1.0`
-  until the first tag, then the tag's version bumped per GitHubFlow); the commit tagged `vX.Y.Z` derives
-  exactly `X.Y.Z`; other branches derive `X.Y.Z-<branch>.N`. `ci.yml`'s `pack-validate` job packs with
-  `-p:Version=$PACKAGE_VERSION` on every push and rehearses the nuget.org push against a local feed —
-  those packages never leave the runner.
+- **The manifest version** (`.release-please-manifest.json`) is the one source of the version. `ci.yml`'s
+  `pack-validate` job packs with `-p:Version=<manifest version>-ci.<run number>` on every push, so a CI build is
+  always a prerelease, and rehearses the nuget.org push against a local feed — those packages never leave the
+  runner. `publish-nuget` packs the plain manifest version and requires the tag `v<manifest version>` on HEAD.
 - **release-please** (`.github/workflows/release-please.yml`, manifest mode:
   `release-please-config.json` + `.release-please-manifest.json`) proposes releases from conventional
   commits and cuts the tag. Runs on every push to `main`, keeping a release pull request open and
@@ -333,7 +331,7 @@ sync and streaming, and the Ollama generator.
 ## Local development against a consumer (Daedalus)
 
 `scripts/pack-local.ps1` packs `0.3.0-local.<timestamp>` (the `VersionPrefix` in `Directory.Build.props`) into `C:\Projects\Prive\.nuget-local`
-(no GitVersion involved) — the consumer pins that exact version until the release is on nuget.org.
+(no release version involved) — the consumer pins that exact version until the release is on nuget.org.
 
 ## Renovate
 
