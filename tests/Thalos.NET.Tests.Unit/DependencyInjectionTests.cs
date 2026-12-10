@@ -15,8 +15,8 @@ namespace Thalos.Tests.Unit;
 
 public sealed class DependencyInjectionTests
 {
-    // internal + unique name: the ZeroAlloc.Authorization generator registers every [Policy] type in the assembly and
-    // policy names must be unique per compilation (DefaultToolAuthorizerTests already owns "developer").
+    // Registered by hand below: Directory.Build.props turns the ZeroAlloc.Authorization generator off. The name
+    // differs from DefaultToolAuthorizerTests' "developer" so the two policies stay distinct in this assembly.
     [Policy("di-developer")]
     internal sealed class DevPolicy : IAuthorizationPolicy
     {
