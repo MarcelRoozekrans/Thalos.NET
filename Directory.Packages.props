@@ -47,7 +47,7 @@
     <!-- Raw-SQL ORM + transactional outbox, PostgreSQL persistence — confined to Thalos.NET.Workflow.Orm -->
     <PackageVersion Include="ZeroAlloc.ORM" Version="2.16.1" />
     <PackageVersion Include="ZeroAlloc.Outbox" Version="4.7.5" />
-    <PackageVersion Include="ZeroAlloc.Outbox.Orm" Version="4.7.2" />
+    <PackageVersion Include="ZeroAlloc.Outbox.Orm" Version="4.7.5" />
     <PackageVersion Include="AdoNet.Async.Adapters" Version="1.6.2" />
     <!-- Docker Engine client — confined to Thalos.NET.Sandbox.Docker -->
     <PackageVersion Include="Docker.DotNet.Enhanced" Version="4.4.1" />
