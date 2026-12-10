@@ -30,7 +30,8 @@ public sealed partial class SandboxHostTests
     public async Task The_host_serves_the_same_sandbox_and_workspace_tools_as_the_reflective_source()
     {
         await using var host = await HostHarness.StartAsync(WorkRoot());
-        var registered = host.Services.GetServices<IToolSource>().ToList();
+        // ToDictionary throws on a duplicate name, so each source must still be registered exactly once.
+        var registered = host.Services.GetServices<IToolSource>().ToDictionary(s => s.Name, StringComparer.Ordinal);
 
         foreach (var (name, type) in new[] { (SandboxToolOptions.SourceName, typeof(SandboxTools)), (RunWorkspaceToolOptions.SourceName, typeof(WorkspaceTools)) })
         {
@@ -39,7 +40,7 @@ public sealed partial class SandboxHostTests
             // The registered source refuses an empty binder list, so this cannot pass on two empty lists.
             // Red: drop IsBoundByFactory from the shape guard: the host cannot build these tools and does not start.
             // Red: give LocalToolSource<TTools>'s functions the tool's name as their description: the lists differ.
-            (await ShapesAsync(registered.Single(s => string.Equals(s.Name, name, StringComparison.Ordinal)))).Should().Equal(expected, name);
+            (await ShapesAsync(registered[name])).Should().Equal(expected, name);
         }
     }
 
