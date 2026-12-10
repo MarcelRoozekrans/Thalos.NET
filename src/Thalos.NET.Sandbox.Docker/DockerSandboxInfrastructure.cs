@@ -393,7 +393,7 @@ internal sealed partial class DockerSandboxInfrastructure(DockerClient docker, D
             network = await docker.Networks.InspectNetworkAsync(created.ID, ct).ConfigureAwait(false);
         }
 
-        var subnets = network.IPAM?.Config?.Select(c => c.Subnet).Where(s => !string.IsNullOrEmpty(s)).ToList() ?? [];
+        var subnets = network.IPAM?.Config?.Select(c => c.Subnet).OfType<string>().Where(s => s.Length != 0).ToList() ?? [];
         return Result<(string, IReadOnlyList<string>), AgentError>.Success((network.ID, subnets));
     }
 
