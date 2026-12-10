@@ -7,8 +7,8 @@ namespace Thalos.Tests.Unit.Tools;
 
 public sealed class DefaultToolAuthorizerTests
 {
-    // internal (not private): the ZeroAlloc.Authorization source generator emits a DI registration for every
-    // [Policy] type in the assembly and cannot reference a private nested type.
+    // Directory.Build.props turns the ZeroAlloc.Authorization generator off, so nothing registers this type
+    // automatically: each test passes it to DefaultToolAuthorizer itself.
     [Policy("developer")]
     internal sealed class DeveloperPolicy : IAuthorizationPolicy
     {
@@ -71,8 +71,9 @@ public sealed class DefaultToolAuthorizerTests
     [Fact]
     public void Duplicate_policy_names_throw_at_construction()
     {
-        // Two instances of the same type: the ZeroAlloc.Authorization generator rejects two *types* with the same
-        // [Policy] name at compile time (ZAUTH002), so a runtime duplicate can only come from double registration.
+        // Two instances of the same type, as double registration would produce. The ZeroAlloc.Authorization
+        // generator, off in this repo, is what would reject two *types* with the same [Policy] name at compile
+        // time (ZAUTH002); DefaultToolAuthorizer rejects both cases at construction.
         var act = () => new DefaultToolAuthorizer([], [new DeveloperPolicy(), new DeveloperPolicy()]);
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*Duplicate policy name 'developer'*DeveloperPolicy*");
