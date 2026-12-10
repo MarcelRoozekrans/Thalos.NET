@@ -1,4 +1,4 @@
 namespace Thalos.Channels;
 
-/// <summary>Anchors the assembly for tests and for <c>ZeroAlloc.Inject</c> discovery.</summary>
+/// <summary>Anchors the assembly for tests.</summary>
 internal static class ChannelsMarker;

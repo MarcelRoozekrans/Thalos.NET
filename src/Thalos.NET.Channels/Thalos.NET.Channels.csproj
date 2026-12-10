@@ -16,8 +16,6 @@
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     <PackageReference Include="ZeroAlloc.Validation" />
     <PackageReference Include="ZeroAlloc.Telemetry" />
-    <PackageReference Include="ZeroAlloc.Inject" />
-    <PackageReference Include="ZeroAlloc.Inject.Generator" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Thalos.NET.Tests.Channels" />
