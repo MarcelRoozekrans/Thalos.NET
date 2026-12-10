@@ -2,7 +2,7 @@
   <ItemGroup>
     <!-- ZeroAlloc ecosystem -->
     <PackageVersion Include="ZeroAlloc.Results" Version="2.0.0" />
-    <PackageVersion Include="ZeroAlloc.ValueObjects" Version="2.4.1" />
+    <PackageVersion Include="ZeroAlloc.ValueObjects" Version="2.4.3" />
     <PackageVersion Include="ZeroAlloc.Mediator" Version="6.7.3" />
     <PackageVersion Include="ZeroAlloc.Authorization" Version="2.1.8" />
     <PackageVersion Include="ZeroAlloc.AsyncEvents" Version="2.0.1" />
@@ -11,7 +11,7 @@
     <PackageVersion Include="ZeroAlloc.Validation" Version="2.6.2" />
     <PackageVersion Include="ZeroAlloc.Inject" Version="1.11.5" />
     <PackageVersion Include="ZeroAlloc.Inject.Generator" Version="1.11.5" />
-    <PackageVersion Include="ZeroAlloc.Analyzers" Version="1.11.2" />
+    <PackageVersion Include="ZeroAlloc.Analyzers" Version="1.13.2" />
 
     <!-- Agent framework + AI abstractions -->
     <PackageVersion Include="Microsoft.Agents.AI" Version="1.28.0" />
@@ -73,7 +73,7 @@
     <PackageVersion Include="Roslynator.Analyzers" Version="5.0.1" />
 
     <!-- Tests -->
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.extensibility.core" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
