@@ -690,9 +690,15 @@ public sealed partial class RunMcpServerRegistry(
     /// <summary>A configured ready or reload tool the server does not offer: a configuration error, reported instead of polled forever.</summary>
     private static AgentError? MissingTool(ServerSpec spec, IList<McpClientTool> tools)
     {
+        var offered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var offeredTool in tools)
+        {
+            offered.Add(offeredTool.Name);
+        }
+
         foreach (var (role, tool) in new[] { ("ready", spec.Definition.RunScoped!.ReadyTool), ("reload", spec.ReloadTool) })
         {
-            if (tool is not null && !tools.Any(t => string.Equals(t.Name, tool, StringComparison.Ordinal)))
+            if (tool is not null && !offered.Contains(tool))
             {
                 return AgentError.ProviderError($"Run-scoped MCP server '{spec.Name}' does not offer its {role} tool '{tool}'.");
             }
