@@ -18,10 +18,12 @@
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
     <!-- $(BaseIntermediateOutputPath) is not yet defined when Directory.Build.props is imported, so spell out obj\ -->
     <CompilerGeneratedFilesOutputPath>$(MSBuildProjectDirectory)/obj/generated</CompilerGeneratedFilesOutputPath>
-    <!-- No project declares a [Policy] class or calls AddZeroAllocAuthorization: ThalosBuilder registers policies
-         itself. So the policy registry generator bundled in ZeroAlloc.Authorization stays off, through the switch
-         its buildTransitive targets provide. Since 2.3 it would otherwise emit a GeneratedAuthorizationRegistration
-         into every project, and ArchUnitNET merges those same-named types across assemblies. -->
+    <!-- The sample and the unit tests declare [Policy] classes, but no project calls AddZeroAllocAuthorization:
+         ThalosBuilder registers policies itself. So the policy registry generator bundled in
+         ZeroAlloc.Authorization stays off, through the switch its buildTransitive targets provide. That also
+         turns off its diagnostics, such as ZAUTH002 for duplicate [Policy] names. Since 2.3 it would otherwise
+         emit a GeneratedAuthorizationRegistration into every project, and ArchUnitNET merges those same-named
+         types across assemblies. -->
     <ZeroAllocAuthorizationDisableBundledAnalyzer>true</ZeroAllocAuthorizationDisableBundledAnalyzer>
   </PropertyGroup>
 
