@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Globalization;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
@@ -18,6 +20,11 @@ namespace Thalos.Mcp;
 /// through <c>PROC_THREAD_ATTRIBUTE_HANDLE_LIST</c>, so a server started concurrently does not keep another's pipes open.
 /// </para>
 /// <para>
+/// The pipes are named pipes whose ends in this process are overlapped, so a read that waits for a silent server holds
+/// no thread. An idle server writes nothing until its next request, and a read of an anonymous pipe, which is
+/// synchronous, would block a thread-pool thread for all that time. The server's ends are ordinary synchronous handles.
+/// </para>
+/// <para>
 /// A stop needs no process listing and has no process-id reuse window: <see cref="Kill"/> terminates the job, and
 /// <see cref="WaitForTreeExitAsync"/> waits until the job reports no active process and every member it opened has
 /// signalled. A process handle signals once the process has exited and closed its handles, its working directory among
@@ -33,7 +40,6 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
     private const uint CreateUnicodeEnvironment = 0x0000_0400;
     private const uint CreateNoWindow = 0x0800_0000;
     private const uint StartfUseStdHandles = 0x0000_0100;
-    private const uint HandleFlagInherit = 0x1;
     private const uint JobObjectLimitKillOnJobClose = 0x2000;
     private const int JobObjectBasicAccountingInformation = 1;
     private const int JobObjectBasicProcessIdList = 3;
@@ -41,19 +47,26 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
     private const uint Synchronize = 0x0010_0000;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const int ErrorMoreData = 234;
+    private const uint GenericRead = 0x8000_0000;
+    private const uint GenericWrite = 0x4000_0000;
+    private const uint FileReadAttributes = 0x0080;
+    private const uint FileWriteAttributes = 0x0100;
+    private const uint OpenExisting = 3;
+    private const int PipeBufferSize = 4096;
     private static readonly nint ProcThreadAttributeHandleList = 0x0002_0002;
     private static readonly nint ProcThreadAttributeJobList = 0x0002_000D;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(15);
 
     private readonly SafeJobHandle _job;
     private readonly ProcessWaitHandle _process;
-    private readonly FileStream _input;
-    private readonly FileStream _output;
-    private readonly FileStream _error;
+    private readonly NamedPipeServerStream _input;
+    private readonly NamedPipeServerStream _output;
+    private readonly NamedPipeServerStream _error;
     private readonly Dictionary<int, ProcessWaitHandle> _members = [];
     private readonly Lock _membersSync = new();
 
-    private WindowsJobProcess(SafeJobHandle job, SafeWaitHandle process, int id, FileStream input, FileStream output, FileStream error)
+    private WindowsJobProcess(
+        SafeJobHandle job, SafeWaitHandle process, int id, NamedPipeServerStream input, NamedPipeServerStream output, NamedPipeServerStream error)
     {
         _job = job;
         _process = new ProcessWaitHandle(process, id);
@@ -84,39 +97,32 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
         var environmentBlock = WindowsCommandLine.EnvironmentBlock(launch.Environment);
 
         var job = CreateJob();
-        SafeFileHandle? inputRead = null, inputWrite = null, outputRead = null, outputWrite = null, errorRead = null, errorWrite = null;
+        NamedPipeServerStream? input = null, output = null, error = null;
+        SafeFileHandle? childInput = null, childOutput = null, childError = null;
         try
         {
-            (inputRead, inputWrite) = Pipe(parentWrites: true);
-            (outputRead, outputWrite) = Pipe(parentWrites: false);
-            (errorRead, errorWrite) = Pipe(parentWrites: false);
+            (input, childInput) = Pipe(parentWrites: true);
+            (output, childOutput) = Pipe(parentWrites: false);
+            (error, childError) = Pipe(parentWrites: false);
 
-            var (process, id) = CreateProcess(application, commandLine, environmentBlock, workingDirectory, job, inputRead, outputWrite, errorWrite);
-            var started = new WindowsJobProcess(
-                job,
-                process,
-                id,
-                new FileStream(inputWrite, FileAccess.Write, bufferSize: 0, isAsync: false),
-                new FileStream(outputRead, FileAccess.Read, bufferSize: 4096, isAsync: false),
-                new FileStream(errorRead, FileAccess.Read, bufferSize: 4096, isAsync: false));
-            inputWrite = outputRead = errorRead = null; // owned by the streams now
-            return started;
+            var (process, id) = CreateProcess(application, commandLine, environmentBlock, workingDirectory, job, childInput, childOutput, childError);
+            return new WindowsJobProcess(job, process, id, input, output, error);
         }
         catch
         {
             job.Dispose(); // kills a process that was created before a later step failed
-            inputWrite?.Dispose();
-            outputRead?.Dispose();
-            errorRead?.Dispose();
+            input?.Dispose();
+            output?.Dispose();
+            error?.Dispose();
             throw;
         }
         finally
         {
             // The child's ends: the child has its own copies once it is created, and keeping ours would hide its exit
             // from the reader of its output.
-            inputRead?.Dispose();
-            outputWrite?.Dispose();
-            errorWrite?.Dispose();
+            childInput?.Dispose();
+            childOutput?.Dispose();
+            childError?.Dispose();
         }
     }
 
@@ -330,20 +336,40 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
         }
     }
 
-    /// <summary>An anonymous pipe whose child end is inheritable and whose parent end is not.</summary>
-    private static (SafeFileHandle Read, SafeFileHandle Write) Pipe(bool parentWrites)
+    /// <summary>
+    /// A pipe for one standard stream. This process's end is an overlapped named pipe that only this process created and
+    /// only the current user can connect to; the child's end is an inheritable synchronous handle to the same pipe.
+    /// </summary>
+    private static (NamedPipeServerStream Parent, SafeFileHandle Child) Pipe(bool parentWrites)
     {
-        var attributes = new SecurityAttributes { Length = (uint)Marshal.SizeOf<SecurityAttributes>(), InheritHandle = 1 };
-        ThrowIfFailed(CreatePipe(out var read, out var write, ref attributes, 0));
+        var name = string.Create(CultureInfo.InvariantCulture, $"thalos-mcp-{System.Environment.ProcessId}-{Guid.NewGuid():N}");
+        var parent = new NamedPipeServerStream(
+            name, parentWrites ? PipeDirection.Out : PipeDirection.In, maxNumberOfServerInstances: 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, PipeBufferSize, PipeBufferSize);
         try
         {
-            ThrowIfFailed(SetHandleInformation(parentWrites ? write : read, HandleFlagInherit, 0));
-            return (read, write);
+            var attributes = new SecurityAttributes { Length = (uint)Marshal.SizeOf<SecurityAttributes>(), InheritHandle = 1 };
+            var child = CreateFileW(
+                @"\\.\pipe\" + name,
+                parentWrites ? GenericRead | FileWriteAttributes : GenericWrite | FileReadAttributes,
+                share: 0,
+                ref attributes,
+                OpenExisting,
+                flags: 0,
+                template: 0);
+            if (child.IsInvalid)
+            {
+                var lastError = Marshal.GetLastPInvokeError();
+                child.Dispose();
+                throw new Win32Exception(lastError);
+            }
+
+            parent.WaitForConnection(); // returns at once: the child's end is connected already
+            return (parent, child);
         }
         catch
         {
-            read.Dispose();
-            write.Dispose();
+            parent.Dispose();
             throw;
         }
     }
@@ -454,13 +480,9 @@ internal sealed partial class WindowsJobProcess : StdioServerProcess
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsProcessInJob(SafeWaitHandle process, SafeJobHandle job, [MarshalAs(UnmanagedType.Bool)] out bool result);
 
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, ref SecurityAttributes attributes, uint size);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial SafeFileHandle CreateFileW(
+        string name, uint access, uint share, ref SecurityAttributes attributes, uint creation, uint flags, nint template);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
