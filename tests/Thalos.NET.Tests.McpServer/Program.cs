@@ -13,8 +13,9 @@ if (startedFile >= 0 && startedFile + 1 < args.Length)
     await File.WriteAllTextAsync(args[startedFile + 1], "");
 }
 
-// `--sleep-forever`: do nothing until killed; the child that `--spawn-child` starts.
-if (args.Contains("--sleep-forever", StringComparer.Ordinal))
+// `--sleep-forever`: do nothing until killed; the child that `--spawn-child` starts. With `--spawn-child`, it sleeps
+// once the children are started, below.
+if (args.Contains("--sleep-forever", StringComparer.Ordinal) && !args.Contains("--spawn-child", StringComparer.Ordinal))
 {
     await Task.Delay(Timeout.Infinite);
 }
@@ -47,7 +48,8 @@ if (builder.Configuration["pid-file"] is { Length: > 0 } pidFile)
 
 // `--spawn-child PATH`: start copies of this program that only sleep, `--children N` of them (default 1), each with
 // its own pipes and this process's working directory, and write their process ids to PATH, one per line: processes the
-// server leaves behind, which only a stop of the whole tree ends.
+// server leaves behind, which only a stop of the whole tree ends. PATH is written through a temporary file and a rename,
+// so a reader never sees part of it.
 if (builder.Configuration["spawn-child"] is { Length: > 0 } childPidFile)
 {
     var count = int.TryParse(builder.Configuration["children"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : 1;
@@ -67,7 +69,12 @@ if (builder.Configuration["spawn-child"] is { Length: > 0 } childPidFile)
         pids.Add(started.Id.ToString(CultureInfo.InvariantCulture));
     }
 
-    await File.WriteAllLinesAsync(childPidFile, pids);
+    await File.WriteAllLinesAsync(childPidFile + ".tmp", pids);
+    File.Move(childPidFile + ".tmp", childPidFile);
+    if (args.Contains("--sleep-forever", StringComparer.Ordinal))
+    {
+        await Task.Delay(Timeout.Infinite);
+    }
 }
 
 // `--dump-env PATH`: write this process's whole environment to PATH as NAME=value lines and exit, without speaking MCP,

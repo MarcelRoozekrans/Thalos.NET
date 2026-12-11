@@ -136,21 +136,12 @@ public sealed class SandboxProcessRunnerTests
     }
 
     /// <summary>
-    /// A child that starts a long-running grandchild and then writes its pid, through a temporary file and a rename so the
-    /// test never reads a partly written pid. On Windows the script calls .NET directly: cmdlets such as Start-Process
-    /// load their modules first, which on a busy machine has taken longer than the test's two-minute wait.
+    /// A child that starts a long-running grandchild, writes its pid through a temporary file and a rename, and then
+    /// sleeps: the stdio test server, which every other process test starts too. It was PowerShell on Windows, which on
+    /// windows-latest at times wrote nothing, not even the temporary file, for over two minutes.
     /// </summary>
-    private static ProcessSpec SpawnGrandchild(string pidFile, string dir) => OperatingSystem.IsWindows()
-        ? new ProcessSpec(
-            "powershell",
-            [
-                "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                $"$i = [Diagnostics.ProcessStartInfo]::new('ping.exe', '-n 600 127.0.0.1'); $i.UseShellExecute = $false; $i.CreateNoWindow = $true; " +
-                $"$p = [Diagnostics.Process]::Start($i); [IO.File]::WriteAllText('{pidFile}.tmp', [string]$p.Id); [IO.File]::Move('{pidFile}.tmp', '{pidFile}'); $p.WaitForExit()",
-            ],
-            dir,
-            TimeSpan.FromSeconds(10))
-        : new ProcessSpec("sh", ["-c", $"sleep 600 & echo $! > '{pidFile}.tmp' && mv '{pidFile}.tmp' '{pidFile}'; wait"], dir, TimeSpan.FromSeconds(3));
+    private static ProcessSpec SpawnGrandchild(string pidFile, string dir) =>
+        new("dotnet", [LoopbackSandbox.ServerDll, "--spawn-child", pidFile, "--sleep-forever"], dir, TimeSpan.FromSeconds(10));
 
     /// <summary>
     /// Waits for the pid file the child writes once the grandchild runs, failing if the run ends first or the limit passes.
