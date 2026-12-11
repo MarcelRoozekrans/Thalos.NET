@@ -5,6 +5,14 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using Thalos.Tests.McpServer;
 
+// `--started-file PATH`: create PATH first thing, so a test knows the process runs; with `--sleep-forever` it is silent
+// from then on.
+var startedFile = Array.IndexOf(args, "--started-file");
+if (startedFile >= 0 && startedFile + 1 < args.Length)
+{
+    await File.WriteAllTextAsync(args[startedFile + 1], "");
+}
+
 // `--sleep-forever`: do nothing until killed; the child that `--spawn-child` starts.
 if (args.Contains("--sleep-forever", StringComparer.Ordinal))
 {

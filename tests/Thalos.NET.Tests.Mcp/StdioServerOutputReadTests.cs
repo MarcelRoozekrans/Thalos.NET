@@ -1,3 +1,4 @@
+using AwesomeAssertions.Execution;
 using Thalos.Mcp;
 
 namespace Thalos.Tests.Mcp;
@@ -8,6 +9,9 @@ public sealed class StdioServerOutputReadTests : IDisposable
 {
     private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(2);
     private readonly string _root = Directory.CreateTempSubdirectory("thalos-stdio-read-").FullName;
+    private readonly string _markers;
+
+    public StdioServerOutputReadTests() => _markers = Directory.CreateDirectory(Path.Combine(_root, "markers")).FullName;
 
     /// <summary>
     /// A pending read of an idle server's output holds no thread-pool thread, or a few idle servers starve the host's
@@ -17,22 +21,24 @@ public sealed class StdioServerOutputReadTests : IDisposable
     [Fact]
     public async Task Pending_reads_of_idle_servers_hold_no_thread_pool_thread()
     {
+        var servers = new List<StdioServerProcess>();
         var reads = new List<Task<int>>();
+        var endedBeforeTheStop = -1;
         var ran = await CappedThreadPool.QueuedWorkRunsAsync(
             count =>
             {
-                var servers = new List<StdioServerProcess>();
                 for (var i = 0; i < count; i++)
                 {
-                    var server = StdioServerProcess.Start(Launch());
+                    var server = StdioServerProcess.Start(Launch(Path.Combine(_markers, $"{i}.pid")));
                     servers.Add(server);
                     reads.Add(server.StandardOutput.ReadAsync(new byte[1]).AsTask());
                 }
 
-                return servers;
+                CappedThreadPool.UntilMarked(_markers, count, HangGuard);
             },
-            servers =>
+            () =>
             {
+                endedBeforeTheStop = reads.Count(read => read.IsCompleted);
                 foreach (var server in servers)
                 {
                     server.Dispose();
@@ -52,6 +58,8 @@ public sealed class StdioServerOutputReadTests : IDisposable
             }
         }
 
+        using var _ = new AssertionScope();
+        endedBeforeTheStop.Should().Be(0, "every server was still silent, so every read was still waiting, when the work item was queued");
         ran.Should().BeTrue("a read that waits for a silent server holds no worker thread while it waits");
     }
 
@@ -67,6 +75,7 @@ public sealed class StdioServerOutputReadTests : IDisposable
         }
     }
 
-    private StdioServerLaunch Launch() =>
-        new("idle", "dotnet", [McpServerFixture.ServerDll], StdioEnvironment.Build(new McpServerDefinition(), overrides: null, System.Environment.GetEnvironmentVariable), _root, TimeSpan.FromSeconds(1));
+    /// <summary>The test server, which writes <paramref name="pidFile"/> first and then waits silently for a request.</summary>
+    private StdioServerLaunch Launch(string pidFile) =>
+        new("idle", "dotnet", [McpServerFixture.ServerDll, "--pid-file", pidFile], StdioEnvironment.Build(new McpServerDefinition(), overrides: null, System.Environment.GetEnvironmentVariable), _root, TimeSpan.FromSeconds(1));
 }

@@ -21,10 +21,11 @@ internal static class CappedThreadPool
     /// <summary>
     /// Caps the pool's worker threads at their minimum, starts readers with <paramref name="start"/>, given that minimum,
     /// queues one work item and reports whether it ran within <paramref name="wait"/>. Runs on a thread of its own, so the
-    /// check needs no pool thread. The cap is lifted before <paramref name="stop"/> ends the readers.
+    /// check needs no pool thread. The cap is lifted before <paramref name="stop"/> ends the readers; it is called even
+    /// when <paramref name="start"/> threw, so it ends whatever was started, which the caller keeps track of.
     /// </summary>
     /// <exception cref="InvalidOperationException">The pool refused the cap.</exception>
-    public static Task<bool> QueuedWorkRunsAsync<T>(Func<int, T> start, Action<T> stop, TimeSpan wait)
+    public static Task<bool> QueuedWorkRunsAsync(Action<int> start, Action stop, TimeSpan wait)
     {
         var outcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -46,7 +47,27 @@ internal static class CappedThreadPool
         return outcome.Task;
     }
 
-    private static bool Check<T>(Func<int, T> start, Action<T> stop, TimeSpan wait)
+    /// <summary>
+    /// Waits, on the calling thread and without the pool, until <paramref name="directory"/> holds
+    /// <paramref name="count"/> files: the markers that silent children write once they run. For a start callback, so
+    /// the work item is queued only once every reader waits on a child that runs and is silent.
+    /// </summary>
+    /// <exception cref="TimeoutException">Fewer markers appeared within <paramref name="limit"/>.</exception>
+    public static void UntilMarked(string directory, int count, TimeSpan limit)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (Directory.GetFiles(directory).Length < count)
+        {
+            if (waited.Elapsed > limit)
+            {
+                throw new TimeoutException($"{Directory.GetFiles(directory).Length} of {count} children marked that they run within {limit}");
+            }
+
+            Thread.Sleep(20);
+        }
+    }
+
+    private static bool Check(Action<int> start, Action stop, TimeSpan wait)
     {
         ThreadPool.GetMinThreads(out var minWorkers, out _);
         ThreadPool.GetMaxThreads(out var maxWorkers, out var maxIo);
@@ -56,12 +77,9 @@ internal static class CappedThreadPool
         }
 
         var capped = true;
-        var started = false;
-        T readers = default!;
         try
         {
-            readers = start(minWorkers);
-            started = true;
+            start(minWorkers);
             using var ran = new ManualResetEventSlim();
             ThreadPool.UnsafeQueueUserWorkItem(static state => state.Set(), ran, preferLocal: false);
             var result = ran.Wait(wait);
@@ -76,10 +94,7 @@ internal static class CappedThreadPool
                 ThreadPool.SetMaxThreads(maxWorkers, maxIo);
             }
 
-            if (started)
-            {
-                stop(readers);
-            }
+            stop();
         }
     }
 }

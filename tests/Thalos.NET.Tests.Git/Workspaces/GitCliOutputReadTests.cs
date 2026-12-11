@@ -1,3 +1,4 @@
+using AwesomeAssertions.Execution;
 using Thalos.Git.Workspaces;
 
 namespace Thalos.Tests.Git.Workspaces;
@@ -9,6 +10,9 @@ public sealed class GitCliOutputReadTests : IDisposable
     private const string SilentCommand = "thalos-silent";
     private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(2);
     private readonly string _temp = Directory.CreateTempSubdirectory("thalos-gitcli-read-").FullName;
+    private readonly string _markers;
+
+    public GitCliOutputReadTests() => _markers = Directory.CreateDirectory(Path.Combine(_temp, "markers")).FullName;
 
     /// <summary>
     /// Waiting for the output of a silent git holds no thread-pool thread. Red: read the output with BeginOutputReadLine
@@ -24,6 +28,7 @@ public sealed class GitCliOutputReadTests : IDisposable
 
         var calls = new List<Task<GitCliResult>>();
         using var stop = new CancellationTokenSource();
+        var endedBeforeTheStop = -1;
         var ran = await CappedThreadPool.QueuedWorkRunsAsync(
             count =>
             {
@@ -32,16 +37,22 @@ public sealed class GitCliOutputReadTests : IDisposable
                     calls.Add(cli.RunAsync(_temp, [SilentCommand], null, null, stop.Token));
                 }
 
-                return stop;
+                CappedThreadPool.UntilMarked(_markers, count, HangGuard);
             },
-            static stop => stop.Cancel(),
+            () =>
+            {
+                endedBeforeTheStop = calls.Count(call => call.IsCompleted);
+                stop.Cancel();
+            },
             TimeSpan.FromSeconds(10));
 
+        var endings = new List<string>();
         foreach (var call in calls)
         {
             try
             {
-                await call.WaitAsync(HangGuard);
+                var result = await call.WaitAsync(HangGuard);
+                endings.Add($"ended on its own: exit code {result.ExitCode}, stderr '{result.StdErr}'");
             }
             catch (OperationCanceledException)
             {
@@ -49,6 +60,9 @@ public sealed class GitCliOutputReadTests : IDisposable
             }
         }
 
+        using var _ = new AssertionScope();
+        endings.Should().BeEmpty("every git stays silent and running until the call is stopped");
+        endedBeforeTheStop.Should().Be(0, "every call was still waiting when the work item was queued");
         ran.Should().BeTrue("a call waiting for a silent git holds no worker thread while it waits");
     }
 
@@ -64,7 +78,10 @@ public sealed class GitCliOutputReadTests : IDisposable
         }
     }
 
-    /// <summary>A git that waits silently for ten minutes when its last argument is <see cref="SilentCommand"/>, and is the real git otherwise.</summary>
+    /// <summary>
+    /// A git that, when its last argument is <see cref="SilentCommand"/>, creates a marker file of its own and then waits
+    /// silently for ten minutes, and that is the real git otherwise.
+    /// </summary>
     private string WriteGit()
     {
         if (OperatingSystem.IsWindows())
@@ -74,6 +91,7 @@ public sealed class GitCliOutputReadTests : IDisposable
                 "@echo off\r\n" +
                 $"echo %*| findstr /r /c:\" {SilentCommand}$\" >nul\r\n" +
                 "if errorlevel 1 (git %* & exit /b)\r\n" +
+                $"type nul > \"{_markers}\\%RANDOM%%RANDOM%%RANDOM%\"\r\n" +
                 "ping -n 600 127.0.0.1 >nul\r\n");
             return path;
         }
@@ -83,6 +101,7 @@ public sealed class GitCliOutputReadTests : IDisposable
             "#!/bin/sh\n" +
             "for last; do :; done\n" +
             $"[ \"$last\" = {SilentCommand} ] || exec git \"$@\"\n" +
+            $": > '{_markers}/'$$\n" +
             "exec sleep 600\n");
         return script;
     }
