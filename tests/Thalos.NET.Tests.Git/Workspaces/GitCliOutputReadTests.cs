@@ -34,7 +34,7 @@ public sealed class GitCliOutputReadTests : IDisposable
             {
                 for (var i = 0; i < count; i++)
                 {
-                    calls.Add(cli.RunAsync(_temp, [SilentCommand], null, null, stop.Token));
+                    calls.Add(cli.RunAsync(_temp, [SilentCommand, $"{i}.started"], null, null, stop.Token));
                 }
 
                 CappedThreadPool.UntilMarked(_markers, count, HangGuard);
@@ -79,8 +79,9 @@ public sealed class GitCliOutputReadTests : IDisposable
     }
 
     /// <summary>
-    /// A git that, when its last argument is <see cref="SilentCommand"/>, creates a marker file of its own and then waits
-    /// silently for ten minutes, and that is the real git otherwise.
+    /// A git that, called with <see cref="SilentCommand"/> and a marker name, creates that marker and then waits silently
+    /// for ten minutes, and that is the real git otherwise. The name comes from the caller: on Windows %RANDOM% is seeded
+    /// from the start time, so scripts started together draw the same numbers.
     /// </summary>
     private string WriteGit()
     {
@@ -89,9 +90,10 @@ public sealed class GitCliOutputReadTests : IDisposable
             var path = Path.Combine(_temp, "silent-git.cmd");
             ExecutableScript.Write(path,
                 "@echo off\r\n" +
-                $"echo %*| findstr /r /c:\" {SilentCommand}$\" >nul\r\n" +
+                $"echo %*| findstr /c:\" {SilentCommand} \" >nul\r\n" +
                 "if errorlevel 1 (git %* & exit /b)\r\n" +
-                $"type nul > \"{_markers}\\%RANDOM%%RANDOM%%RANDOM%\"\r\n" +
+                "for %%a in (%*) do set \"marker=%%~a\"\r\n" +
+                $"type nul > \"{_markers}\\%marker%\"\r\n" +
                 "ping -n 600 127.0.0.1 >nul\r\n");
             return path;
         }
@@ -99,9 +101,10 @@ public sealed class GitCliOutputReadTests : IDisposable
         var script = Path.Combine(_temp, "silent-git");
         ExecutableScript.Write(script,
             "#!/bin/sh\n" +
-            "for last; do :; done\n" +
-            $"[ \"$last\" = {SilentCommand} ] || exec git \"$@\"\n" +
-            $": > '{_markers}/'$$\n" +
+            "marker=; previous=\n" +
+            $"for argument; do [ \"$previous\" = {SilentCommand} ] && marker=$argument; previous=$argument; done\n" +
+            "[ -n \"$marker\" ] || exec git \"$@\"\n" +
+            $": > '{_markers}/'\"$marker\"\n" +
             "exec sleep 600\n");
         return script;
     }
