@@ -24,7 +24,7 @@ public sealed class SandboxProcessRunnerTests
         var run = new SandboxProcessRunner(clock).RunAsync(spec, stop.Token);
         try
         {
-            grandchild = TrackedProcess.Of(await GrandchildPidAsync(pidFile, run, TimeSpan.FromMinutes(2)));
+            grandchild = TrackedProcess.Of(await GrandchildPidAsync(pidFile, run, () => clock.Advance(spec.Timeout + TimeSpan.FromSeconds(1)), TimeSpan.FromMinutes(2)));
             run.IsCompleted.Should().BeFalse("nothing times out before the clock is advanced");
 
             clock.Advance(spec.Timeout + TimeSpan.FromSeconds(1));
@@ -152,33 +152,60 @@ public sealed class SandboxProcessRunnerTests
             TimeSpan.FromSeconds(10))
         : new ProcessSpec("sh", ["-c", $"sleep 600 & echo $! > '{pidFile}.tmp' && mv '{pidFile}.tmp' '{pidFile}'; wait"], dir, TimeSpan.FromSeconds(3));
 
-    /// <summary>Waits for the pid file the child writes once the grandchild runs, failing if the run ends first or the limit passes.</summary>
-    private static async Task<int> GrandchildPidAsync(string pidFile, Task<ProcessOutcome> run, TimeSpan limit)
+    /// <summary>
+    /// Waits for the pid file the child writes once the grandchild runs, failing if the run ends first or the limit passes.
+    /// A failure says how far the child got: whether the pid file or its temporary file exists, and what the child
+    /// printed, which the run returns once <paramref name="timeOut"/> has moved its clock past its timeout.
+    /// </summary>
+    private static async Task<int> GrandchildPidAsync(string pidFile, Task<ProcessOutcome> run, Action timeOut, TimeSpan limit)
     {
         var waited = Stopwatch.StartNew();
-        while (waited.Elapsed < limit)
+        do
         {
-            run.IsCompleted.Should().BeFalse("the run ended before its child started the grandchild");
-            if (File.Exists(pidFile))
+            if (run.IsCompleted)
             {
-                try
-                {
-                    if (int.TryParse((await File.ReadAllTextAsync(pidFile)).Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var pid) && pid > 0)
-                    {
-                        return pid;
-                    }
-                }
-                catch (IOException)
-                {
-                    // Still being written.
-                }
+                var ended = await run;
+                throw new InvalidOperationException($"the run ended before its child started the grandchild: {Describe(pidFile, ended)}");
+            }
+
+            if (await ReadPidAsync(pidFile) is { } pid)
+            {
+                return pid;
             }
 
             await Task.Delay(100);
         }
+        while (waited.Elapsed < limit);
 
-        throw new TimeoutException($"the child did not start its grandchild within {limit}");
+        if (await ReadPidAsync(pidFile) is { } last)
+        {
+            return last; // written while this poll waited for its turn
+        }
+
+        timeOut();
+        var outcome = await TaskTimeouts.WhenAnyOrDelayAsync(run, TimeSpan.FromSeconds(30)) == run ? await run : null;
+        throw new TimeoutException($"the child did not start its grandchild within {limit}: {Describe(pidFile, outcome)}");
     }
+
+    private static async Task<int?> ReadPidAsync(string pidFile)
+    {
+        try
+        {
+            return File.Exists(pidFile)
+                && int.TryParse((await File.ReadAllTextAsync(pidFile)).Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var pid)
+                && pid > 0
+                ? pid
+                : null;
+        }
+        catch (IOException)
+        {
+            return null; // still being written
+        }
+    }
+
+    private static string Describe(string pidFile, ProcessOutcome? outcome) =>
+        $"pid file {(File.Exists(pidFile) ? "exists" : "missing")}, temporary file {(File.Exists(pidFile + ".tmp") ? "exists" : "missing")}, "
+        + (outcome is null ? "the run did not end once timed out" : $"exit code {outcome.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}, start error '{outcome.StartError}', output '{outcome.FullOutput}'");
 
     /// <summary>Cancels <paramref name="run"/>, which kills its tree, and waits for it to return.</summary>
     private static async Task StopAsync(CancellationTokenSource stop, Task<ProcessOutcome> run)
