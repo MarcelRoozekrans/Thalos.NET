@@ -24,7 +24,7 @@
     <PackageVersion Include="ZeroAlloc.Rest.Anthropic" Version="3.8.2" />
     <PackageVersion Include="ZeroAlloc.Rest.Ollama" Version="3.8.2" />
     <!-- the floors ZeroAlloc.Rest.Anthropic and .Ollama 3.6.0 set -->
-    <PackageVersion Include="ZeroAlloc.Rest" Version="3.8.2" />
+    <PackageVersion Include="ZeroAlloc.Rest" Version="4.0.2" />
     <PackageVersion Include="ZeroAlloc.Rest.SystemTextJson" Version="3.8.2" />
     <PackageVersion Include="ZeroAlloc.Rest.DependencyInjection" Version="3.8.2" />
     <PackageVersion Include="ZeroAlloc.Rest.Resilience" Version="3.8.2" />
