@@ -12,7 +12,8 @@ namespace Thalos.Git.Workspaces;
 /// a fetch from a slow remote, then holds two pool threads for as long as it is silent; a few of them starve the pool
 /// on a machine whose CPU is saturated, where the pool adds no threads. A dedicated thread per stream holds no pool
 /// thread. Unlike the <c>Begin...ReadLine</c> reads, these are not waited for by <see cref="Process.WaitForExitAsync"/>:
-/// a caller that needs every line waits for <see cref="Completion"/> as well.
+/// a caller that needs every line waits for <see cref="Completion"/> as well. Each thread disposes its stream once the
+/// stream ends: a stream read this way is the caller's to close, and disposing the <see cref="Process"/> does not.
 /// </remarks>
 internal sealed class ProcessOutputReader
 {
@@ -57,6 +58,7 @@ internal sealed class ProcessOutputReader
             }
             finally
             {
+                stream.Dispose();
                 ended.TrySetResult();
             }
         })
