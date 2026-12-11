@@ -109,7 +109,7 @@ public sealed class StdioServerProcessTests : IDisposable
         var source = new McpToolSource("many", definition, NullLoggerFactory.Instance);
         var tools = await source.GetToolsAsync(default);
         tools.IsSuccess.Should().BeTrue(tools.IsFailure ? tools.Error.ToString() : "");
-        var children = (await File.ReadAllLinesAsync(pidFile)).Where(l => l.Length > 0).Select(l => int.Parse(l, CultureInfo.InvariantCulture)).ToList();
+        var children = (await File.ReadAllLinesAsync(pidFile)).Where(l => l.Length > 0).Select(l => TrackedProcess.Of(int.Parse(l, CultureInfo.InvariantCulture))).ToList();
         children.Should().HaveCount(20);
 
         await source.DisposeAsync().AsTask().WaitAsync(HangGuard);
@@ -123,16 +123,5 @@ public sealed class StdioServerProcessTests : IDisposable
     private static Dictionary<string, string?> Environment() =>
         StdioEnvironment.Build(new McpServerDefinition(), overrides: null, System.Environment.GetEnvironmentVariable);
 
-    private static bool IsRunning(int pid)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false; // no process has that id any more
-        }
-    }
+    private static bool IsRunning(TrackedProcess process) => process.IsRunning;
 }

@@ -158,25 +158,14 @@ public sealed class McpToolSourceTests(McpServerFixture fixture) : IClassFixture
     }
 
     /// <summary>The process id of the server behind <paramref name="tools"/>, from its <c>pid</c> tool.</summary>
-    private static async Task<int> PidAsync(IReadOnlyList<AITool> tools)
+    private static async Task<TrackedProcess> PidAsync(IReadOnlyList<AITool> tools)
     {
         var pid = (AIFunction)tools.Single(t => string.Equals(t.Name, "pid", StringComparison.Ordinal));
         var result = (TextContent)(await pid.InvokeAsync(new AIFunctionArguments(StringComparer.Ordinal)))!;
-        return int.Parse(result.Text, CultureInfo.InvariantCulture);
+        return TrackedProcess.Of(int.Parse(result.Text, CultureInfo.InvariantCulture));
     }
 
-    private static bool IsRunning(int pid)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false; // no process has that id any more
-        }
-    }
+    private static bool IsRunning(TrackedProcess process) => process.IsRunning;
 
     /// <summary>Waits until <paramref name="condition"/> holds; the bound is a hang guard for a process the kernel is still tearing down.</summary>
     private static async Task UntilAsync(Func<bool> condition, string what)

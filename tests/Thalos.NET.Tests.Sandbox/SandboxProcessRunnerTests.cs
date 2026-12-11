@@ -16,7 +16,7 @@ public sealed class SandboxProcessRunnerTests
     {
         var dir = Directory.CreateTempSubdirectory("sandbox-runner").FullName;
         var pidFile = Path.Combine(dir, "grandchild.pid");
-        var grandchildPid = 0;
+        TrackedProcess? grandchild = null;
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         // Far longer than any real wait here, so only the advance can time the run out.
         var spec = SpawnGrandchild(pidFile, dir) with { Timeout = TimeSpan.FromMinutes(10) };
@@ -24,7 +24,7 @@ public sealed class SandboxProcessRunnerTests
         var run = new SandboxProcessRunner(clock).RunAsync(spec, stop.Token);
         try
         {
-            grandchildPid = await GrandchildPidAsync(pidFile, run, TimeSpan.FromMinutes(2));
+            grandchild = TrackedProcess.Of(await GrandchildPidAsync(pidFile, run, TimeSpan.FromMinutes(2)));
             run.IsCompleted.Should().BeFalse("nothing times out before the clock is advanced");
 
             clock.Advance(spec.Timeout + TimeSpan.FromSeconds(1));
@@ -34,16 +34,16 @@ public sealed class SandboxProcessRunnerTests
             var outcome = await run;
             outcome.TimedOut.Should().BeTrue();
             outcome.ExitCode.Should().BeNull();
-            (await IsGoneWithin(grandchildPid, TimeSpan.FromSeconds(10))).Should().BeTrue("the grandchild must be killed with the tree");
+            (await IsGoneWithin(grandchild.Value, TimeSpan.FromSeconds(10))).Should().BeTrue("the grandchild must be killed with the tree");
         }
         finally
         {
             // A failure above can leave the tree running in dir; stop it first, or deleting dir fails and hides that failure.
             await StopAsync(stop, run);
-            KillQuietly(grandchildPid);
-            if (grandchildPid != 0)
+            if (grandchild is { } started)
             {
-                await IsGoneWithin(grandchildPid, TimeSpan.FromSeconds(10));
+                KillQuietly(started);
+                await IsGoneWithin(started, TimeSpan.FromSeconds(10));
             }
 
             Directory.Delete(dir, recursive: true);
@@ -194,12 +194,12 @@ public sealed class SandboxProcessRunnerTests
         }
     }
 
-    private static async Task<bool> IsGoneWithin(int pid, TimeSpan limit)
+    private static async Task<bool> IsGoneWithin(TrackedProcess process, TimeSpan limit)
     {
         var deadline = Stopwatch.StartNew();
         while (deadline.Elapsed < limit)
         {
-            if (IsGone(pid))
+            if (!process.IsRunning)
             {
                 return true;
             }
@@ -207,35 +207,21 @@ public sealed class SandboxProcessRunnerTests
             await Task.Delay(100);
         }
 
-        return IsGone(pid);
+        return !process.IsRunning;
     }
 
-    private static bool IsGone(int pid)
+    /// <summary>Kills the tracked process's tree, unless its id now belongs to another process.</summary>
+    private static void KillQuietly(TrackedProcess tracked)
     {
         try
         {
-            using var process = Process.GetProcessById(pid);
-            return process.HasExited;
+            using var process = Process.GetProcessById(tracked.Id);
+            if (process.StartTime == tracked.StartTime)
+            {
+                process.Kill(entireProcessTree: true);
+            }
         }
-        catch (ArgumentException)
-        {
-            return true;
-        }
-    }
-
-    private static void KillQuietly(int pid)
-    {
-        if (pid == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            process.Kill(entireProcessTree: true);
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             // Already gone.
         }
