@@ -14,6 +14,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Thalos.NET.Tests.Git\Workspaces\LocalGitRemote.cs" Link="LocalGitRemote.cs" />
+    <Compile Include="..\Thalos.NET.Tests.Git\Workspaces\CappedThreadPool.cs" Link="CappedThreadPool.cs" />
+    <Compile Include="..\Thalos.NET.Tests.Mcp\TrackedProcess.cs" Link="TrackedProcess.cs" />
   </ItemGroup>
   <ItemGroup>
     <!-- The tool dump every tool golden and guard shares; it lives in Thalos.NET.Tests.Unit. -->

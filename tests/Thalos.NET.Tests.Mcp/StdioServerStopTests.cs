@@ -127,8 +127,8 @@ public sealed class StdioServerStopTests : IDisposable
         tools.IsFailure.Should().BeTrue("cmd.exe would expand %PATH% before the batch file saw it");
     }
 
-    private static async Task<int> PidAsync(McpToolSource source) =>
-        int.Parse(await CallAsync(source, "pid"), CultureInfo.InvariantCulture);
+    private static async Task<TrackedProcess> PidAsync(McpToolSource source) =>
+        TrackedProcess.Of(int.Parse(await CallAsync(source, "pid"), CultureInfo.InvariantCulture));
 
     private static async Task<string> CallAsync(McpToolSource source, string tool)
     {
@@ -138,16 +138,5 @@ public sealed class StdioServerStopTests : IDisposable
         return ((TextContent)(await function.InvokeAsync(new AIFunctionArguments(StringComparer.Ordinal)))!).Text;
     }
 
-    private static bool IsRunning(int pid)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false; // no process has that id any more
-        }
-    }
+    private static bool IsRunning(TrackedProcess process) => process.IsRunning;
 }

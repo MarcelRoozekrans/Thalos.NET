@@ -50,10 +50,10 @@ public sealed class RunMcpServerRegistryWithGitProviderTests : IAsyncLifetime
         var created = await provider.CreateAsync(new RunWorkspaceRequest(runId, "sandbox", remote.Url, "main", $"manufacture/{runId}", null), CancellationToken.None);
         created.IsSuccess.Should().BeTrue(created.IsFailure ? created.Error.ToString() : "");
         (await registry.WaitAllReadyAsync(runId, McpServerFixture.StartupBudget, CancellationToken.None)).ShouldBeReady();
-        int pid;
+        TrackedProcess pid;
         await using (var lease = (await registry.GetReadyClientAsync("roslyn", runId, CancellationToken.None)).Value)
         {
-            pid = int.Parse(((TextContentBlock)(await lease.Client.CallToolAsync("pid")).Content.Single()).Text, CultureInfo.InvariantCulture);
+            pid = TrackedProcess.Of(int.Parse(((TextContentBlock)(await lease.Client.CallToolAsync("pid")).Content.Single()).Text, CultureInfo.InvariantCulture));
         }
 
         var removed = await provider.RemoveAsync(runId, CancellationToken.None);
@@ -128,14 +128,14 @@ public sealed class RunMcpServerRegistryWithGitProviderTests : IAsyncLifetime
     }
 
     /// <summary>Creates a run's workspace, waits for its server and returns the server's process id.</summary>
-    private static async Task<(Guid RunId, int Pid)> StartRunAsync(GitWorktreeWorkspaceProvider provider, RunMcpServerRegistry registry, LocalGitRemote remote)
+    private static async Task<(Guid RunId, TrackedProcess Pid)> StartRunAsync(GitWorktreeWorkspaceProvider provider, RunMcpServerRegistry registry, LocalGitRemote remote)
     {
         var runId = Guid.NewGuid();
         var created = await provider.CreateAsync(new RunWorkspaceRequest(runId, "sandbox", remote.Url, "main", $"manufacture/{runId}", null), CancellationToken.None);
         created.IsSuccess.Should().BeTrue(created.IsFailure ? created.Error.ToString() : "");
         (await registry.WaitAllReadyAsync(runId, McpServerFixture.StartupBudget, CancellationToken.None)).ShouldBeReady();
         await using var lease = (await registry.GetReadyClientAsync("roslyn", runId, CancellationToken.None)).Value;
-        return (runId, int.Parse(((TextContentBlock)(await lease.Client.CallToolAsync("pid")).Content.Single()).Text, CultureInfo.InvariantCulture));
+        return (runId, TrackedProcess.Of(int.Parse(((TextContentBlock)(await lease.Client.CallToolAsync("pid")).Content.Single()).Text, CultureInfo.InvariantCulture)));
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -150,18 +150,7 @@ public sealed class RunMcpServerRegistryWithGitProviderTests : IAsyncLifetime
         DeleteBestEffort(_root);
     }
 
-    private static bool IsRunning(int pid)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
+    private static bool IsRunning(TrackedProcess process) => process.IsRunning;
 
     private static void DeleteBestEffort(string path)
     {

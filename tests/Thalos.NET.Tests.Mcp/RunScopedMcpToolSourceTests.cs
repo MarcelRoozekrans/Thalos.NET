@@ -418,7 +418,7 @@ public sealed class RunScopedMcpToolSourceTests : IAsyncLifetime
         refused.Should().Be($"error: run tool server 'roslyn' is not available for this run: Run-scoped MCP server 'roslyn' for run {RunId} exited unexpectedly.");
         waited.IsSuccess.Should().BeTrue(waited.IsFailure ? waited.Error.Message : "readiness starts a dead server again");
         restartedPid.Should().MatchRegex("^[0-9]+$", "the pid tool is served again");
-        restartedPid.Should().NotBe(pid.ToString(CultureInfo.InvariantCulture), "a new process serves the run");
+        restartedPid.Should().NotBe(pid.Id.ToString(CultureInfo.InvariantCulture), "a new process serves the run");
         served.Should().Contain($"--id {RunId:D}");
         IsRunning(pid).Should().BeFalse("the dead process is not left behind");
     }
@@ -723,14 +723,14 @@ public sealed class RunScopedMcpToolSourceTests : IAsyncLifetime
     /// Kills the run's server from outside, as a crash would, and waits until its client's session has ended, so the
     /// registry can see it dead. Returns the killed process id.
     /// </summary>
-    private async Task<int> KillAndWaitForSessionEndAsync(RunMcpServerRegistry registry)
+    private async Task<TrackedProcess> KillAndWaitForSessionEndAsync(RunMcpServerRegistry registry)
     {
         var lease = await registry.GetReadyClientAsync("roslyn", RunId, CancellationToken.None);
         lease.IsSuccess.Should().BeTrue(lease.IsFailure ? lease.Error.Message : "");
         await using (lease.Value)
         {
-            var pid = int.Parse(((TextContentBlock)(await lease.Value.Client.CallToolAsync("pid")).Content.Single()).Text, CultureInfo.InvariantCulture);
-            await KillAsync(pid);
+            var pid = TrackedProcess.Of(int.Parse(((TextContentBlock)(await lease.Value.Client.CallToolAsync("pid")).Content.Single()).Text, CultureInfo.InvariantCulture));
+            await KillAsync(pid.Id);
             await lease.Value.Client.Completion.WaitAsync(HangGuard);
             return pid;
         }
@@ -743,18 +743,7 @@ public sealed class RunScopedMcpToolSourceTests : IAsyncLifetime
         await process.WaitForExitAsync().WaitAsync(HangGuard);
     }
 
-    private static bool IsRunning(int pid)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false; // no process has that id any more
-        }
-    }
+    private static bool IsRunning(TrackedProcess process) => process.IsRunning;
 
     /// <summary>
     /// The outcome of <paramref name="call"/>, a routed call that waits on a reload held at its gate, once its ready wait

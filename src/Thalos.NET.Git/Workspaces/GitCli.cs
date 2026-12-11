@@ -452,10 +452,7 @@ internal sealed partial class GitCli
         var startInfo = BuildStartInfo(workingDirectory, args, extraConfig, secretConfig, indexFile);
 
         using var process = new Process { StartInfo = startInfo };
-        var stdOut = new StringBuilder();
-        var stdErr = new StringBuilder();
-        process.OutputDataReceived += (_, e) => { if (e.Data is not null) stdOut.Append(e.Data).Append('\n'); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) stdErr.Append(e.Data).Append('\n'); };
+        var captured = new CapturedOutput();
 
         try
         {
@@ -468,10 +465,11 @@ internal sealed partial class GitCli
             return new GitCliResult(-1, string.Empty, $"fatal: could not start '{_options.GitExecutable}' in '{workingDirectory}': {ex.Message}");
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        // Read on threads of their own, not with BeginOutputReadLine, which holds a pool thread per stream on Windows
+        // while git is silent; see ProcessOutputReader.
+        var output = ProcessOutputReader.Start(process, captured.AppendOutput, captured.AppendError);
 
-        return await WaitForExitAsync(process, stdOut, stdErr, ct).ConfigureAwait(false);
+        return await WaitForExitAsync(process, output, captured, ct).ConfigureAwait(false);
     }
 
     private ProcessStartInfo BuildStartInfo(
@@ -568,18 +566,24 @@ internal sealed partial class GitCli
         argumentList.Add("http.followRedirects=false");
     }
 
-    private async Task<GitCliResult> WaitForExitAsync(Process process, StringBuilder stdOut, StringBuilder stdErr, CancellationToken ct)
+    /// <summary>
+    /// Waits until git has exited and both of its streams have ended, so the result holds every line, or until the command
+    /// timeout or <paramref name="ct"/> ends the wait and the process tree is killed.
+    /// </summary>
+    private async Task<GitCliResult> WaitForExitAsync(
+        Process process, ProcessOutputReader output, CapturedOutput captured, CancellationToken ct)
     {
         using var timeout = new CancellationTokenSource(_options.CommandTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         try
         {
             await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            await output.Completion.WaitAsync(linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             Kill(process);
-            return new GitCliResult(-1, stdOut.ToString(), stdErr.ToString(), TimedOut: true);
+            return captured.Result(-1, timedOut: true);
         }
         catch (OperationCanceledException)
         {
@@ -587,7 +591,42 @@ internal sealed partial class GitCli
             throw;
         }
 
-        return new GitCliResult(process.ExitCode, stdOut.ToString(), stdErr.ToString());
+        return captured.Result(process.ExitCode, timedOut: false);
+    }
+
+    /// <summary>
+    /// What git wrote so far. Each stream is appended to from its reader's thread; a killed command is read while those
+    /// threads may still append, so every access holds the one lock.
+    /// </summary>
+    private sealed class CapturedOutput
+    {
+        private readonly Lock _gate = new();
+        private readonly StringBuilder _stdOut = new();
+        private readonly StringBuilder _stdErr = new();
+
+        public void AppendOutput(string line)
+        {
+            lock (_gate)
+            {
+                _stdOut.Append(line).Append('\n');
+            }
+        }
+
+        public void AppendError(string line)
+        {
+            lock (_gate)
+            {
+                _stdErr.Append(line).Append('\n');
+            }
+        }
+
+        public GitCliResult Result(int exitCode, bool timedOut)
+        {
+            lock (_gate)
+            {
+                return new GitCliResult(exitCode, _stdOut.ToString(), _stdErr.ToString(), timedOut);
+            }
+        }
     }
 
     private static void Kill(Process process)

@@ -335,7 +335,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         {
             var client = results.Select(r => r.IsSuccess ? r.Value.Client : null).Distinct().Should().ContainSingle("one restart serves every caller waiting behind it").Which;
             client.Should().NotBeNull("that restart succeeded");
-            int.Parse(await CallAsync(client!, "pid"), CultureInfo.InvariantCulture).Should().NotBe(before);
+            int.Parse(await CallAsync(client!, "pid"), CultureInfo.InvariantCulture).Should().NotBe(before.Id);
             IsRunning(before).Should().BeFalse();
         }
         finally
@@ -411,7 +411,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         var registry = Registry(runScoped: new() { Args = ServerArgs, Reload = "tool:reload_count" });
         await registry.OnReadyAsync(Workspace(), CancellationToken.None);
         await using var held = await LeaseAsync(registry);
-        var pid = int.Parse(await CallAsync(held.Client, "pid"), CultureInfo.InvariantCulture);
+        var pid = TrackedProcess.Of(int.Parse(await CallAsync(held.Client, "pid"), CultureInfo.InvariantCulture));
 
         registry.OnFilesChanged(RunId, ["a.cs"]);
         var waiting = Task.Run(async () => await registry.GetReadyClientAsync("roslyn", RunId, CancellationToken.None));
@@ -506,8 +506,8 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         replacementStartsWhenRemoved.Should().Be(0, "no replacement process is started in a workspace being removed");
         oldAliveAfterRemoval.Should().BeFalse("the removal waits for the in-flight restart, which is still shutting the old process down");
         workspaceFreeAtRemoval.Should().BeTrue("once the removal returns, no process has the run's workspace as its working directory");
-        lastPid.Should().Be(oldPid, "no replacement process was started, so none wrote its pid");
-        IsRunning(lastPid).Should().BeFalse("no process outlives the removal");
+        lastPid.Should().Be(oldPid.Id, "no replacement process was started, so none wrote its pid");
+        IsRunning(oldPid).Should().BeFalse("no process outlives the removal");
         after.Should().StartWith("refused:", "a call after the removal gets a failure result, not an exception");
     }
 
@@ -650,7 +650,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         var registry = Registry(runScoped: new() { Args = [.. ServerArgs, "--spawn-child", childPidFile] });
         await registry.OnReadyAsync(workspace, CancellationToken.None);
         var pid = await PidAsync(registry);
-        var child = await PidFromFileAsync(childPidFile);
+        var child = TrackedProcess.Of(await PidFromFileAsync(childPidFile));
         IsRunning(child).Should().BeTrue("the server started a child that only sleeps");
 
         await registry.OnRemovingAsync(workspace, CancellationToken.None);
@@ -778,7 +778,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
             returned.Should().BeTrue("a stop does not hang on a process that never finishes exiting");
             Volatile.Read(ref consulted).Should().BeGreaterThan(0, "the stop asked whether its killed process had finished exiting, and was told it never did");
             events.Messages(ProcessesNotEndedEvent).Should().ContainSingle()
-                .Which.Should().MatchRegex($@"\b{pid}\b", "the warning names the server's process, which may still hold the workspace");
+                .Which.Should().MatchRegex($@"\b{pid.Id}\b", "the warning names the server's process, which may still hold the workspace");
         }
 
         // The stop gave up on the teardown it began, as this test told it to; the kill still completes, and then the
@@ -827,7 +827,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
     /// waiting for the server's first answer. The registry runs on a fake clock that never moves, so its connect timeout
     /// never ends that start; only a stop, or the SDK's own 60 s initialization timeout, can. Returns the server's pid.
     /// </summary>
-    private async Task<(RunMcpServerRegistry Registry, RecordingLoggerProvider Events, int Pid)> SilentlyStartingAsync()
+    private async Task<(RunMcpServerRegistry Registry, RecordingLoggerProvider Events, TrackedProcess Pid)> SilentlyStartingAsync()
     {
         var pidFile = Path.Combine(_root, "server.pid");
         var events = new RecordingLoggerProvider();
@@ -839,7 +839,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         _registries.Add(registry);
 
         await registry.OnReadyAsync(Workspace(), CancellationToken.None);
-        return (registry, events, await PidFromFileAsync(pidFile));
+        return (registry, events, TrackedProcess.Of(await PidFromFileAsync(pidFile)));
     }
 
     [Fact]
@@ -915,10 +915,11 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         return lease.Value;
     }
 
-    private async Task<int> PidAsync(RunMcpServerRegistry registry, Guid? runId = null)
+    /// <summary>The run's server process, asked through a lease while it runs.</summary>
+    private async Task<TrackedProcess> PidAsync(RunMcpServerRegistry registry, Guid? runId = null)
     {
         await using var lease = await LeaseAsync(registry, runId);
-        return int.Parse(await CallAsync(lease.Client, "pid"), CultureInfo.InvariantCulture);
+        return TrackedProcess.Of(int.Parse(await CallAsync(lease.Client, "pid"), CultureInfo.InvariantCulture));
     }
 
     private static async Task<string> CallAsync(McpClient client, string tool, IReadOnlyDictionary<string, object?>? arguments = null)
@@ -927,18 +928,7 @@ public sealed class RunMcpServerRegistryTests : IAsyncLifetime
         return result.Content.OfType<TextContentBlock>().Single().Text; // an error result's text fails the caller's value assertion
     }
 
-    private static bool IsRunning(int pid)
-    {
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false; // no process has that id any more
-        }
-    }
+    private static bool IsRunning(TrackedProcess process) => process.IsRunning;
 
     private static bool TryDelete(string directory)
     {
