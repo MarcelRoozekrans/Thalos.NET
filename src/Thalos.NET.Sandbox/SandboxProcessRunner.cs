@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using Thalos.Git.Workspaces;
 
 namespace Thalos.Sandbox;
 
@@ -32,9 +33,10 @@ public sealed class SandboxProcessRunner : ISandboxProcessRunner
 
         var output = new OutputBuffer(spec.MaxOutputChars);
         Process process;
+        ProcessOutputReader reader;
         try
         {
-            process = Start(spec, output);
+            (process, reader) = Start(spec, output);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
@@ -47,11 +49,12 @@ public sealed class SandboxProcessRunner : ISandboxProcessRunner
         try
         {
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            await reader.Completion.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             Kill(process);
-            await DrainAsync(process).ConfigureAwait(false);
+            await DrainAsync(process, reader).ConfigureAwait(false);
             if (ct.IsCancellationRequested)
             {
                 throw;
@@ -63,8 +66,13 @@ public sealed class SandboxProcessRunner : ISandboxProcessRunner
         return new ProcessOutcome(process.ExitCode, TimedOut: false, output.ToString(), ErrorLineCount: output.ErrorLines);
     }
 
-    /// <summary>Starts the process. When any step throws, what already started is killed and disposed before the exception propagates.</summary>
-    private static Process Start(ProcessSpec spec, OutputBuffer buffer)
+    /// <summary>
+    /// Starts the process and the reader of its output. The output is read on threads of its own, not with
+    /// BeginOutputReadLine, which on Windows holds a thread-pool thread per stream while the process is silent; see
+    /// <see cref="ProcessOutputReader"/>. When any step throws, what already started is killed and disposed before the
+    /// exception propagates.
+    /// </summary>
+    private static (Process Process, ProcessOutputReader Reader) Start(ProcessSpec spec, OutputBuffer buffer)
     {
         var info = new ProcessStartInfo(spec.FileName)
         {
@@ -88,15 +96,11 @@ public sealed class SandboxProcessRunner : ISandboxProcessRunner
         }
 
         var process = new Process { StartInfo = info };
-        process.OutputDataReceived += (_, e) => buffer.AppendLine(e.Data);
-        process.ErrorDataReceived += (_, e) => buffer.AppendLine(e.Data);
         try
         {
             process.Start();
             process.StandardInput.Close();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            return process;
+            return (process, ProcessOutputReader.Start(process, buffer.AppendLine, buffer.AppendLine));
         }
         catch
         {
@@ -118,12 +122,13 @@ public sealed class SandboxProcessRunner : ISandboxProcessRunner
         }
     }
 
-    private static async Task DrainAsync(Process process)
+    private static async Task DrainAsync(Process process, ProcessOutputReader reader)
     {
         using var grace = new CancellationTokenSource(DrainGrace);
         try
         {
             await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+            await reader.Completion.WaitAsync(grace.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
