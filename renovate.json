@@ -3,6 +3,18 @@
   "extends": [
     "local>MarcelRoozekrans/renovate-config"
   ],
-  "ignoreDeps": ["dotnet-sdk"],
-  "description": "dotnet-sdk is ignored on purpose: global.json pins the lowest 10.0.x feature band with rollForward=latestFeature so dev machines and CI both resolve; bumping the pin above locally-installed SDKs breaks local builds."
+  "ignoreDeps": [
+    "dotnet-sdk"
+  ],
+  "description": "dotnet-sdk is ignored on purpose: global.json pins the lowest 10.0.x feature band with rollForward=latestFeature so dev machines and CI both resolve; bumping the pin above locally-installed SDKs breaks local builds.",
+  "packageRules": [
+    {
+      "description": "Microsoft.Agents.AI 1.29.0 depends on Microsoft.Extensions.AI 11 and the 11.x runtime packages on every target framework, net10.0 included. Directory.Packages.props therefore pins it per target framework: 1.28.x for net10.0, the current line for net11.0. This keeps the net10.0 entry, recognisable by a current version below 1.29.0, below 1.29.0. Lift it when net10.0 leaves TargetFrameworks.",
+      "matchPackageNames": [
+        "Microsoft.Agents.AI"
+      ],
+      "matchCurrentVersion": "(,1.29.0)",
+      "allowedVersions": "(,1.29.0)"
+    }
+  ]
 }
