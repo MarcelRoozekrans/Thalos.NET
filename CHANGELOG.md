@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.24.0...v0.24.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* Windows CI flakes from reused process ids and pipe reads that hold pool threads ([3b64e88](https://github.com/MarcelRoozekrans/Thalos.NET/commit/3b64e883c32253a3ad41a191465a4f3437292e9b)), closes [#591](https://github.com/MarcelRoozekrans/Thalos.NET/issues/591)
+
 ## [0.24.0](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.23.0...v0.24.0) (2026-12-09)
 
 
