@@ -33,7 +33,7 @@
     <PackageVersion Include="AI.Sentinel" Version="7.3.3" />
     <!-- Rag.NET — confined to Thalos.NET.Memory.RagNet -->
     <PackageVersion Include="Rag.NET.Abstractions" Version="1.10.4" />
-    <PackageVersion Include="Rag.NET.VectorStores.PgVector" Version="1.10.4" />
+    <PackageVersion Include="Rag.NET.VectorStores.PgVector" Version="3.10.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
     <!-- container tests -->
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
