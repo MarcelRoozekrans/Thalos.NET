@@ -22,7 +22,7 @@ public sealed class GitCliTimeoutTests : IDisposable
         var cli = new GitCli(new GitWorkspaceOptions
         {
             DataRoot = Path.Combine(_temp, "data"),
-            GitExecutable = WriteGit(exited),
+            GitExecutable = WriteGit(exited, helperSeconds: 1),
             CommandTimeout = TimeSpan.FromMilliseconds(500),
         });
         var version = await cli.RunAsync(_temp, ["--version"], null, null, CancellationToken.None);
@@ -32,6 +32,54 @@ public sealed class GitCliTimeoutTests : IDisposable
 
         result.TimedOut.Should().BeTrue();
         File.Exists(exited).Should().BeTrue("the call must wait until the helper that still held git's output has exited");
+    }
+
+    /// <summary>
+    /// A cancelled command also returns only once the processes holding git's output have exited, before the
+    /// <see cref="OperationCanceledException"/> reaches the caller. Red: rethrow right after the kill in
+    /// GitCli.WaitForExitAsync.
+    /// </summary>
+    [Fact]
+    public async Task A_cancelled_command_throws_once_the_processes_holding_its_output_have_exited()
+    {
+        var exited = Path.Combine(_temp, "helper-exited");
+        var cli = new GitCli(new GitWorkspaceOptions
+        {
+            DataRoot = Path.Combine(_temp, "data"),
+            GitExecutable = WriteGit(exited, helperSeconds: 1),
+            CommandTimeout = TimeSpan.FromMinutes(10),
+        });
+        var version = await cli.RunAsync(_temp, ["--version"], null, null, CancellationToken.None);
+        version.Succeeded.Should().BeTrue(version.StdErr);
+
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        var call = () => cli.RunAsync(_temp, [HangingCommand], null, null, cancel.Token).WaitAsync(TimeSpan.FromMinutes(2));
+
+        await call.Should().ThrowAsync<OperationCanceledException>();
+        File.Exists(exited).Should().BeTrue("the call must wait until the helper that still held git's output has exited");
+    }
+
+    /// <summary>
+    /// The wait after the kill is bounded: a process that left git's tree and keeps its output open far longer, see
+    /// issue #643, does not hold the call. Red: wait for the streams without a bound in GitCli.DrainAsync.
+    /// </summary>
+    [Fact]
+    public async Task A_timed_out_command_stops_waiting_for_a_process_that_keeps_its_output_open()
+    {
+        var exited = Path.Combine(_temp, "helper-exited");
+        var cli = new GitCli(new GitWorkspaceOptions
+        {
+            DataRoot = Path.Combine(_temp, "data"),
+            GitExecutable = WriteGit(exited, helperSeconds: 60),
+            CommandTimeout = TimeSpan.FromMilliseconds(500),
+        });
+        var version = await cli.RunAsync(_temp, ["--version"], null, null, CancellationToken.None);
+        version.Succeeded.Should().BeTrue(version.StdErr);
+
+        var result = await cli.RunAsync(_temp, [HangingCommand], null, null, CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(2));
+
+        result.TimedOut.Should().BeTrue();
+        File.Exists(exited).Should().BeFalse("the call stops waiting long before the helper exits");
     }
 
     public void Dispose()
@@ -48,11 +96,11 @@ public sealed class GitCliTimeoutTests : IDisposable
 
     /// <summary>
     /// A git that, called with <see cref="HangingCommand"/>, starts a helper outside its own process tree that keeps
-    /// git's standard error open for about a second and then creates <paramref name="exited"/>, and then hangs; it is
-    /// the real git otherwise. The helper is started by a shell that exits at once, so it has no living parent in the
-    /// tree that the kill walks.
+    /// git's standard error open for <paramref name="helperSeconds"/> seconds and then creates <paramref name="exited"/>,
+    /// and then hangs; it is the real git otherwise. The helper is started by a shell that exits at once, so it has no
+    /// living parent in the tree that the kill walks.
     /// </summary>
-    private string WriteGit(string exited)
+    private string WriteGit(string exited, int helperSeconds)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -61,7 +109,7 @@ public sealed class GitCliTimeoutTests : IDisposable
                 "@echo off\r\n" +
                 $"echo %*| findstr /c:\"{HangingCommand}\" >nul\r\n" +
                 "if errorlevel 1 (git %* & exit /b)\r\n" +
-                $"cmd /c start \"\" /b cmd /c \"ping -n 3 127.0.0.1 >nul & type nul > \"{exited}\"\"\r\n" +
+                $"cmd /c start \"\" /b cmd /c \"ping -n {helperSeconds + 1} 127.0.0.1 >nul & type nul > \"{exited}\"\"\r\n" +
                 "ping -n 600 127.0.0.1 >nul\r\n");
             return path;
         }
@@ -70,7 +118,7 @@ public sealed class GitCliTimeoutTests : IDisposable
         ExecutableScript.Write(script,
             "#!/bin/sh\n" +
             $"case \" $* \" in *\" {HangingCommand} \"*) ;; *) exec git \"$@\" ;; esac\n" +
-            $"( ( sleep 1; : > '{exited}' ) & )\n" +
+            $"( ( sleep {helperSeconds}; : > '{exited}' ) & )\n" +
             "exec sleep 600\n");
         return script;
     }
