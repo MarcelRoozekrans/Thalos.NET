@@ -15,10 +15,11 @@ Product-line ADR-221 rules out runtime reflection, and ADR-222 asks every librar
 ## Decision
 
 * The `Type` overloads of `AddLocalTools` and `AddRemoteRunTools`, and the public `LocalToolSource` class, are `[Obsolete]` from now on, pointing to the binder forms. They are removed in the next breaking release ([#672](https://github.com/MarcelRoozekrans/Thalos.NET/issues/672)).
-* The binder forms keep their metadata reads as an exception to ADR-221. They touch only the members a binder names, so trimming keeps them and the trim and AOT analyzers report nothing. `AIFunctionFactory` reflects over the same delegate in any case; removing the reads would mean a Thalos generator that emits each tool's schema and invoker in place of `AIFunctionFactory`.
+* The binder forms keep their metadata reads as an exception to ADR-221, and so does the way they build a tool class: `ActivatorUtilities.CreateInstance<TTools>`, which finds the constructor by reflection. They touch only the members a binder names and the constructors of `TTools`, so trimming keeps them and the trim and AOT analyzers report nothing. Building the tool class without reflection would need a factory from the host, which is new API. `AIFunctionFactory` reflects over the same delegate in any case; removing the reads would mean a Thalos generator that emits each tool's schema and invoker in place of `AIFunctionFactory`.
 * `DefaultToolAuthorizer` keeps its `[Policy]` read for now. It runs once per authorizer, on types the container already constructed, so trimming keeps the attribute and the trim analyzer reports nothing. It is replaced when a generated type-to-name map exists, either from ZeroAlloc.Authorization or from a Thalos generator like the one AI.Sentinel ships for the same lookup.
 * Thalos.NET.Testing is exempt from `IsAotCompatible`. It is only referenced by test projects, which run on the JIT, and xunit is not trimming-safe.
-* Native AOT stays the goal for every runtime package. Once the obsolete overloads are gone and the authorizer has a generated map, the binder forms' metadata reads are the only exception left, and they go only if a Thalos generator replaces `AIFunctionFactory`.
+* `AddThalos` constructs `ThalosAgentRuntime` with its constructor, not with `ActivatorUtilities.CreateInstance`, so the runtime itself needs no reflection.
+* Native AOT stays the goal for every runtime package. Once the obsolete overloads are gone and the authorizer has a generated map, the binder forms' metadata reads and tool-class construction are the only exception left, and they go only if a Thalos generator replaces `AIFunctionFactory` and builds the tool classes.
 
 ## Consequences
 
