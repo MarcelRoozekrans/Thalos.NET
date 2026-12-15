@@ -18,6 +18,7 @@ namespace Thalos.Tools;
 /// </summary>
 [RequiresUnreferencedCode("Discovers tool methods via reflection.")]
 [RequiresDynamicCode("Tool parameters and results are serialized via reflection-based JSON.")]
+[Obsolete("Discovers tools by reflection, which trimming and Native AOT do not support. Use LocalToolSources.Create<TTools> or ThalosBuilder.AddLocalTools<TTools>. This type is removed in the next breaking release.")]
 public sealed class LocalToolSource : IToolSource
 {
     private readonly IServiceProvider _services;

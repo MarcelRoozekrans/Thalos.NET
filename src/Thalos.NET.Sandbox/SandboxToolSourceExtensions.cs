@@ -48,6 +48,7 @@ public static class SandboxToolSourceExtensions
     /// later local source or MCP entry by this name is refused too, because the tool catalog keeps the first source of a
     /// name and a local one would serve a run's calls on the host.
     /// </exception>
+    [Obsolete("Discovers tools by reflection, which trimming and Native AOT do not support. Use AddRemoteRunTools<TTools>(sourceName, serializerOptions, tools). This overload is removed in the next breaking release.")]
     [RequiresUnreferencedCode("Discovers tool methods via reflection.")]
     [RequiresDynamicCode("Tool parameters and results are serialized via reflection-based JSON.")]
     public static ThalosBuilder AddRemoteRunTools(this ThalosBuilder builder, string sourceName, Type toolType)
