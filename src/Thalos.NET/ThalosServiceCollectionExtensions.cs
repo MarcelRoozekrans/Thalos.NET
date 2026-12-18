@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Thalos.Agents;
 using Thalos.Runtime;
+using Thalos.Sessions;
 using Thalos.Tools;
 using ZeroAlloc.Authorization;
 
@@ -34,11 +35,21 @@ public static class ThalosServiceCollectionExtensions
         services.TryAddSingleton<IAgentRuntime>(sp =>
         {
             // fail fast with actionable messages before the dependency graph reports a generic "unable to resolve"
-            _ = sp.GetService<IAgentSessionStore>()
+            var store = sp.GetService<IAgentSessionStore>()
                 ?? throw new InvalidOperationException("No IAgentSessionStore registered. Call UseInMemorySessionStore() or UseSessionStore<TStore>() inside AddThalos.");
             _ = sp.GetService<IChatClientProvider>()
                 ?? throw new InvalidOperationException("No IChatClientProvider registered. Call UseAnthropic(...) (Thalos.NET.Anthropic) or UseChatClientProvider(...) inside AddThalos.");
-            return ActivatorUtilities.CreateInstance<ThalosAgentRuntime>(sp);
+            // Constructed explicitly, not through ActivatorUtilities, so no constructor is found by reflection (ADR-221).
+            return new ThalosAgentRuntime(
+                sp.GetRequiredService<IAgentCatalog>(),
+                sp.GetRequiredService<IAgentFactory>(),
+                store,
+                sp.GetRequiredService<SessionStoreChatHistoryProvider>(),
+                sp.GetRequiredService<IAgentNotificationPublisher>(),
+                sp.GetRequiredService<AgentEventHub>(),
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<IOutcomeToolFactory>(),
+                sp.GetService<Microsoft.Extensions.Logging.ILogger<ThalosAgentRuntime>>());
         });
 
         return builder;
