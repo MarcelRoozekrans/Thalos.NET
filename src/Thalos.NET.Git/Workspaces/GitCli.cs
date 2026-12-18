@@ -123,8 +123,8 @@ internal readonly record struct GitCliResult(int ExitCode, string StdOut, string
 /// </para>
 /// <para>
 /// <b>Timeout.</b> <see cref="GitWorkspaceOptions.CommandTimeout"/> bounds a single invocation; on expiry the whole
-/// process tree is killed and <see cref="RunAsync"/> returns a result with <see cref="GitCliResult.TimedOut"/> set,
-/// never a thrown exception — a caller that let a <see cref="TimeoutException"/> escape mid-<c>CreateAsync</c>
+/// process tree is killed and <see cref="RunAsync"/> returns a result with <see cref="GitCliResult.TimedOut"/> set once
+/// that tree has exited, never a thrown exception — a caller that let a <see cref="TimeoutException"/> escape mid-<c>CreateAsync</c>
 /// would skip its own cleanup and leave a half-cloned mirror behind for every later call to trip over. Cancelling
 /// the caller's own token still kills the process the same way, but propagates as <see cref="OperationCanceledException"/>,
 /// same as everywhere else in this codebase — see ruling for B5.
@@ -134,6 +134,9 @@ internal sealed partial class GitCli
 {
     [GeneratedRegex(@"(?<major>\d+)\.(?<minor>\d+)(?:\.\d+)?", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex VersionPattern();
+
+    /// <summary>How long a killed command may take to exit and close its streams; see <see cref="DrainAsync"/>.</summary>
+    private static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(5);
 
     private readonly GitWorkspaceOptions _options;
     private readonly string _hooksDirectory;
@@ -583,15 +586,38 @@ internal sealed partial class GitCli
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             Kill(process);
+            await DrainAsync(process, output).ConfigureAwait(false);
             return captured.Result(-1, timedOut: true);
         }
         catch (OperationCanceledException)
         {
             Kill(process);
+            await DrainAsync(process, output).ConfigureAwait(false);
             throw;
         }
 
         return captured.Result(process.ExitCode, timedOut: false);
+    }
+
+    /// <summary>
+    /// Waits, at most <see cref="DrainGrace"/>, until the killed git has exited and every process holding its streams has
+    /// closed them. A kill is asynchronous: it returns while the killed processes may still be running. A caller that
+    /// cleans up after a failed command, such as the clone deleting its temporary directory, must not race them; on
+    /// Windows a directory that a running process still has open cannot be deleted. The bound covers a process that
+    /// left git's tree before the kill and keeps a stream open; see issue #643.
+    /// </summary>
+    private static async Task DrainAsync(Process process, ProcessOutputReader output)
+    {
+        using var grace = new CancellationTokenSource(DrainGrace);
+        try
+        {
+            await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+            await output.Completion.WaitAsync(grace.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // A survivor still holds a stream; what was captured so far is the result.
+        }
     }
 
     /// <summary>

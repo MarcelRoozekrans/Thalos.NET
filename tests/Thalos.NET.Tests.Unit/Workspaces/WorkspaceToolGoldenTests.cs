@@ -1,3 +1,6 @@
+// The reflection-based LocalToolSource and its Type overloads are obsolete (#665) but still ship until the next
+// breaking release, so these tests keep covering them.
+#pragma warning disable CS0618
 using AwesomeAssertions.Execution;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;

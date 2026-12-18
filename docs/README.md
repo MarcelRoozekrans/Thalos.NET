@@ -22,3 +22,9 @@ breaking-change note. This folder holds what belongs with the
 library itself: `docs/samples/` collects manual smoke-test transcripts of `samples/Thalos.Sample.Console` against a real
 Anthropic key (`console-smoke-YYYY-MM-DD.md`, see the sample README), and package-level notes will be added here as the
 API stabilises towards 1.0.
+
+## Decisions
+
+Thalos.NET decisions recorded in this repository are in [adr](adr/). ADR numbers run across the whole product line, so they have gaps.
+
+- [ADR-270: Thalos.NET's remaining Native AOT exceptions](adr/0270-thalos-net-native-aot-exceptions.md)
