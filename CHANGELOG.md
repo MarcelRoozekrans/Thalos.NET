@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.25.0](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.24.2...v0.25.0) (2026-12-16)
+
+
+### Features
+
+* obsolete the reflection-based tool discovery and record the AOT exceptions ([3969df2](https://github.com/MarcelRoozekrans/Thalos.NET/commit/3969df247f1e0e290283d9bb88f5b84427d654d3)), refs [#665](https://github.com/MarcelRoozekrans/Thalos.NET/issues/665)
+
+
+### Bug Fixes
+
+* **git:** wait for a killed git command to exit before returning ([bf84f7d](https://github.com/MarcelRoozekrans/Thalos.NET/commit/bf84f7d49d40c680523702933d9c199fe8755682))
+
+## [0.24.2](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.24.1...v0.24.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deps:** keep net10.0 on the 10.x runtime packages ([50ba45d](https://github.com/MarcelRoozekrans/Thalos.NET/commit/50ba45d3e1b85be874f45e160ddbd920f94cf139))
+* **deps:** update Rag.NET to v3 ([#633](https://github.com/MarcelRoozekrans/Thalos.NET/issues/633)) ([841d4a6](https://github.com/MarcelRoozekrans/Thalos.NET/commit/841d4a64c6e6ef542a8a1c9a8db36a3249f77ae4))
+
 ## [0.24.1](https://github.com/MarcelRoozekrans/Thalos.NET/compare/v0.24.0...v0.24.1) (2026-12-12)
 
 

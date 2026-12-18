@@ -120,6 +120,7 @@ public sealed class ThalosBuilder
     /// factory registered below, so that <see cref="ArgumentException"/> surfaces on the first resolution of
     /// <see cref="IToolSource"/>, not from this call.
     /// </remarks>
+    [Obsolete("Discovers tools by reflection, which trimming and Native AOT do not support. Use AddLocalTools<TTools>(sourceName, serializerOptions, tools). This overload is removed in the next breaking release.")]
     [RequiresUnreferencedCode("Discovers tool methods via reflection.")]
     [RequiresDynamicCode("Tool parameters and results are serialized via reflection-based JSON.")]
     public ThalosBuilder AddLocalTools(string sourceName, params Type[] toolTypes)
