@@ -27,10 +27,10 @@
     <PackageVersion Include="ZeroAlloc.Rest.Anthropic" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Rest.Ollama" Version="4.0.3" />
     <!-- the floors ZeroAlloc.Rest.Anthropic and .Ollama 3.6.0 set -->
-    <PackageVersion Include="ZeroAlloc.Rest" Version="4.0.2" />
+    <PackageVersion Include="ZeroAlloc.Rest" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Rest.SystemTextJson" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Rest.DependencyInjection" Version="4.0.3" />
-    <PackageVersion Include="ZeroAlloc.Rest.Resilience" Version="4.0.2" />
+    <PackageVersion Include="ZeroAlloc.Rest.Resilience" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Resilience" Version="4.1.0" />
     <PackageVersion Include="ZeroAlloc.Collections" Version="2.0.1" />
     <PackageVersion Include="AI.Sentinel" Version="7.3.5" />
