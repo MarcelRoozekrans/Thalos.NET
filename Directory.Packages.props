@@ -85,7 +85,7 @@
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
 
     <!-- Analyzers / build -->
-    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.357" />
+    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.358" />
     <PackageVersion Include="Roslynator.Analyzers" Version="5.1.0" />
 
     <!-- Tests -->
