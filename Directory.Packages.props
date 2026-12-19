@@ -24,7 +24,7 @@
     <!-- the sandbox host's MCP-over-HTTP routes — confined to Thalos.NET.Sandbox.Host -->
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <!-- our own AOT-clean Anthropic Messages and Ollama embed clients; Thalos.NET.Anthropic runs on the first -->
-    <PackageVersion Include="ZeroAlloc.Rest.Anthropic" Version="4.0.2" />
+    <PackageVersion Include="ZeroAlloc.Rest.Anthropic" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Rest.Ollama" Version="4.0.2" />
     <!-- the floors ZeroAlloc.Rest.Anthropic and .Ollama 3.6.0 set -->
     <PackageVersion Include="ZeroAlloc.Rest" Version="4.0.2" />
