@@ -86,7 +86,7 @@
 
     <!-- Analyzers / build -->
     <PackageVersion Include="Meziantou.Analyzer" Version="3.0.363" />
-    <PackageVersion Include="Roslynator.Analyzers" Version="5.1.0" />
+    <PackageVersion Include="Roslynator.Analyzers" Version="5.1.1" />
 
     <!-- Tests -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
