@@ -35,7 +35,7 @@
     <PackageVersion Include="ZeroAlloc.Collections" Version="2.0.1" />
     <PackageVersion Include="AI.Sentinel" Version="7.3.5" />
     <!-- Rag.NET — confined to Thalos.NET.Memory.RagNet -->
-    <PackageVersion Include="Rag.NET.Abstractions" Version="3.11.2" />
+    <PackageVersion Include="Rag.NET.Abstractions" Version="3.13.0" />
     <PackageVersion Include="Rag.NET.VectorStores.PgVector" Version="3.11.2" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
@@ -85,7 +85,7 @@
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
 
     <!-- Analyzers / build -->
-    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.362" />
+    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.363" />
     <PackageVersion Include="Roslynator.Analyzers" Version="5.1.0" />
 
     <!-- Tests -->
