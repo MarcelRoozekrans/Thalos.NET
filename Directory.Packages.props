@@ -3,7 +3,7 @@
     <!-- ZeroAlloc ecosystem -->
     <PackageVersion Include="ZeroAlloc.Results" Version="2.0.0" />
     <PackageVersion Include="ZeroAlloc.ValueObjects" Version="4.0.0" />
-    <PackageVersion Include="ZeroAlloc.Mediator" Version="7.0.4" />
+    <PackageVersion Include="ZeroAlloc.Mediator" Version="7.0.5" />
     <PackageVersion Include="ZeroAlloc.Authorization" Version="3.0.3" />
     <PackageVersion Include="ZeroAlloc.AsyncEvents" Version="2.0.2" />
     <PackageVersion Include="ZeroAlloc.StateMachine" Version="2.0.1" />
@@ -24,15 +24,15 @@
     <!-- the sandbox host's MCP-over-HTTP routes — confined to Thalos.NET.Sandbox.Host -->
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <!-- our own AOT-clean Anthropic Messages and Ollama embed clients; Thalos.NET.Anthropic runs on the first -->
-    <PackageVersion Include="ZeroAlloc.Rest.Anthropic" Version="4.0.3" />
+    <PackageVersion Include="ZeroAlloc.Rest.Anthropic" Version="4.0.4" />
     <PackageVersion Include="ZeroAlloc.Rest.Ollama" Version="4.0.3" />
     <!-- the floors ZeroAlloc.Rest.Anthropic and .Ollama 3.6.0 set -->
-    <PackageVersion Include="ZeroAlloc.Rest" Version="4.0.3" />
+    <PackageVersion Include="ZeroAlloc.Rest" Version="4.0.4" />
     <PackageVersion Include="ZeroAlloc.Rest.SystemTextJson" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Rest.DependencyInjection" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Rest.Resilience" Version="4.0.3" />
     <PackageVersion Include="ZeroAlloc.Resilience" Version="4.1.0" />
-    <PackageVersion Include="ZeroAlloc.Collections" Version="2.0.1" />
+    <PackageVersion Include="ZeroAlloc.Collections" Version="2.0.2" />
     <PackageVersion Include="AI.Sentinel" Version="7.3.5" />
     <!-- Rag.NET — confined to Thalos.NET.Memory.RagNet -->
     <PackageVersion Include="Rag.NET.Abstractions" Version="3.18.0" />
@@ -50,7 +50,7 @@
     <!-- Its source generator: the static context ProcessLoader deserializes through, so no reflection -->
     <PackageVersion Include="Vecc.YamlDotNet.Analyzers.StaticGenerator" Version="18.1.2" />
     <!-- Raw-SQL ORM + transactional outbox, PostgreSQL persistence — confined to Thalos.NET.Workflow.Orm -->
-    <PackageVersion Include="ZeroAlloc.ORM" Version="3.0.2" />
+    <PackageVersion Include="ZeroAlloc.ORM" Version="3.0.3" />
     <PackageVersion Include="ZeroAlloc.Outbox" Version="5.0.4" />
     <PackageVersion Include="ZeroAlloc.Outbox.Orm" Version="5.0.4" />
     <PackageVersion Include="AdoNet.Async.Adapters" Version="2.0.1" />
