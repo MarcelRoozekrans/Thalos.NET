@@ -4,13 +4,13 @@
     <PackageVersion Include="ZeroAlloc.Results" Version="2.0.0" />
     <PackageVersion Include="ZeroAlloc.ValueObjects" Version="4.0.0" />
     <PackageVersion Include="ZeroAlloc.Mediator" Version="7.0.5" />
-    <PackageVersion Include="ZeroAlloc.Authorization" Version="3.0.3" />
+    <PackageVersion Include="ZeroAlloc.Authorization" Version="3.0.4" />
     <PackageVersion Include="ZeroAlloc.AsyncEvents" Version="2.0.2" />
-    <PackageVersion Include="ZeroAlloc.StateMachine" Version="2.0.1" />
-    <PackageVersion Include="ZeroAlloc.Telemetry" Version="2.0.1" />
+    <PackageVersion Include="ZeroAlloc.StateMachine" Version="2.0.2" />
+    <PackageVersion Include="ZeroAlloc.Telemetry" Version="2.0.2" />
     <PackageVersion Include="ZeroAlloc.Validation" Version="3.2.0" />
-    <PackageVersion Include="ZeroAlloc.Inject" Version="2.0.2" />
-    <PackageVersion Include="ZeroAlloc.Inject.Generator" Version="2.0.2" />
+    <PackageVersion Include="ZeroAlloc.Inject" Version="2.0.3" />
+    <PackageVersion Include="ZeroAlloc.Inject.Generator" Version="2.0.3" />
     <PackageVersion Include="ZeroAlloc.Analyzers" Version="1.13.2" />
 
     <!-- Agent framework + AI abstractions -->
